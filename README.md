@@ -337,3 +337,13 @@ Original code in this project is licensed under the GNU General Public License v
 Third-party components retain their respective licenses and notices. See [packaging/licenses/THIRD-PARTY-LICENSES.txt](packaging/licenses/THIRD-PARTY-LICENSES.txt).
 
 The game package and executable are not included. Catherine: Full Body and its assets are not covered by this project's license.
+## Dedication
+To Ámbar, the girl who stole my heart.
+
+Even between thousands of lines of code, sleepless nights, broken builds and endless debugging sessions, you remain my favorite thought.
+
+Not everything in life needs to be optimized, fixed or understood. Some things are simply meant to be loved.
+
+This little project carries a piece of my heart, and so do you.
+
+With love, Zelito. ♡
