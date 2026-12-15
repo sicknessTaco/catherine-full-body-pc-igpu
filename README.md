@@ -2,7 +2,7 @@
 
 # Catherine: Full Body - PC Port (iGPU Compatibility Fork)
 
-### Native PS4-to-PC port for Windows and experimental Linux/Steam Deck, with up to 240 FPS, Brazilian Portuguese translation, online multiplayer, up to 4K, the TRG Launcher, and an experimental Intel integrated graphics compatibility initiative.
+### Native PS4-to-PC port for Windows, with up to 240 FPS, Brazilian Portuguese translation, online multiplayer, up to 4K, the TRG Launcher, and an experimental Intel integrated graphics compatibility initiative.
 
 [![Latest release](https://img.shields.io/github/v/release/sicknessTaco/catherine-full-body-pc-igpu?style=for-the-badge&label=release&color=d12a78&labelColor=2b1020&include_prereleases&cacheSeconds=300)](https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/sicknessTaco/catherine-full-body-pc-igpu/total?style=for-the-badge&color=d12a78&labelColor=2b1020&cacheSeconds=300)](https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases)
