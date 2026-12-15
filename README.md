@@ -59,7 +59,6 @@ The following features are inherited from the upstream project; their availabili
 - **Self-updater**, with **recovery of an interrupted update**; the game, saves, settings and logs are kept
 - **Bug Report** in the launcher, with **My reports** and developer replies
 - **Native builds**: Windows x64, and an experimental native Linux x86-64 AppImage that needs no Proton or Wine
-- **Experimental Steam Deck support**
 
 ## What you need
 
