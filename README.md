@@ -2,7 +2,7 @@
 
 # Catherine: Full Body - PC Port (iGPU Compatibility Fork)
 
-### Native PS4-to-PC port for Windows and experimental Linux/Steam Deck, with up to 240 FPS, Brazilian Portuguese translation, online multiplayer, up to 4K, the TRG Launcher, and an experimental Intel integrated graphics compatibility initiative.
+### Native PS4-to-PC port for Windows, with up to 240 FPS, Brazilian Portuguese translation, online multiplayer, up to 4K, the TRG Launcher, and an experimental Intel integrated graphics compatibility initiative.
 
 [![Latest release](https://img.shields.io/github/v/release/sicknessTaco/catherine-full-body-pc-igpu?style=for-the-badge&label=release&color=d12a78&labelColor=2b1020&include_prereleases&cacheSeconds=300)](https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/sicknessTaco/catherine-full-body-pc-igpu/total?style=for-the-badge&color=d12a78&labelColor=2b1020&cacheSeconds=300)](https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases)
@@ -59,13 +59,10 @@ The following features are inherited from the upstream project; their availabili
 - **Self-updater**, with **recovery of an interrupted update**; the game, saves, settings and logs are kept
 - **Bug Report** in the launcher, with **My reports** and developer replies
 - **Native builds**: Windows x64, and an experimental native Linux x86-64 AppImage that needs no Proton or Wine
-- **Experimental Steam Deck support**
 
 ## What you need
 
 - Windows 10 (1903 or newer) or Windows 11, 64-bit
-- **Or, experimental:** Linux x86-64 with glibc 2.31 or newer, including the Steam Deck (see
-  [Linux and Steam Deck](#linux-and-steam-deck))
 - A graphics card and driver with **Vulkan 1.3** for the current upstream renderer. Intel iGPU and legacy graphics compatibility are experimental targets of this fork; a reduced graphics API requirement is not yet confirmed.
 - A processor with AVX and LZCNT (Intel Haswell, AMD FX or newer)
 - About 13 GB of free space for the installed game
@@ -77,6 +74,7 @@ The following features are inherited from the upstream project; their availabili
 | Europe | `CUSA15036` | 1.00 | `c60bf0f29d5000f385c4cc53c43173c1d80d496e1794bd6b7e2b3f668a328942` | No, 30 FPS |
 | Europe | `CUSA15036` | 1.01 (SDK 5.05 backport) | `77082df94e4ee69650a7d456c41fb26307f1d76927698158c8e8bc01de99bef0` | No, 30 FPS |
 | USA | `CUSA13836` | Digital 1.00 | `715325ea0a2adec640fa65bab0138de01a11b5bb85d552aba0f3d722eeacf96d` | Unverified |
+
 USA 1.00 is the build that has been played. The European builds are supported by their shared code and automated checks,
 and have not been play-tested for this release.
 
@@ -237,26 +235,6 @@ The launcher's **Bug Report** page sends a report without an account:
 **My reports** lists the reports sent from this PC with their status and the developer's replies. A crash dump of that
 session goes along unless you clear its box; it contains part of the game's memory and is not filtered.
 
-## Linux and Steam Deck
-
-**Experimental.** This is a native Linux x86-64 build, not Proton or Wine, with the same launcher, intended game features
-and supported builds as Windows. The AppImage is built on Ubuntu 20.04, so it runs on glibc 2.31 or newer (Ubuntu 20.04,
-SteamOS 3 and later distributions), and needs a Vulkan 1.3 driver, X11 or Wayland, and `curl` for updates and Bug Report.
-It passes focused automated Linux tests and packaging checks, but **has not yet been played on a Linux desktop** and
-**has not been tested on a Steam Deck**.
-
-1. Download **CatherineFullBodyPC-v&lt;version&gt;-x86_64.AppImage** from the
-   [latest release](https://github.com/saulob/catherine-full-body-pc/releases/latest) into a folder of its own.
-2. Make it executable (`chmod +x`, or the file manager's **Properties**).
-3. Run it. FUSE is not required: without it the AppImage extracts itself and runs from there for that run.
-4. Install your own game package from the **Play** page, then press **PLAY**.
-
-On a Steam Deck, do this in Desktop Mode, then add the AppImage to Steam with **Add a Non-Steam Game**. Do not force
-Proton. Put `--launcher` in its Launch Options to open the launcher in Game Mode.
-
-`game/`, `user/` and `logs/` are created beside the AppImage, or in `~/.local/share/CatherineFullBodyPC` when that folder
-is read-only. More detail is in [docs/LINUX.md](docs/LINUX.md).
-
 ## Windows SmartScreen
 
 Windows may warn the first time you run the program, because the release is not digitally signed. If you downloaded it
@@ -303,16 +281,6 @@ Install [MSYS2](https://www.msys2.org); the scripts install the missing packages
 .\tools\test.ps1              # headless tests
 .\tools\package-release.ps1   # the Windows ZIP and the Linux AppImage, with their checks
 ```
-
-### Linux (Ubuntu 20.04, x86-64)
-
-```sh
-tools/build.sh                # build/cmake/linux/bin/catherine_full_body
-tools/build.sh --test         # headless suites
-tools/package-linux.sh        # dist/CatherineFullBodyPC-v<version>-x86_64.AppImage
-```
-
-See [docs/LINUX.md](docs/LINUX.md) for the build environment.
 
 ## Repository layout
 
@@ -370,3 +338,13 @@ Original code in this project is licensed under the GNU General Public License v
 Third-party components retain their respective licenses and notices. See [packaging/licenses/THIRD-PARTY-LICENSES.txt](packaging/licenses/THIRD-PARTY-LICENSES.txt).
 
 The game package and executable are not included. Catherine: Full Body and its assets are not covered by this project's license.
+## Dedication
+To Ámbar, the girl who stole my heart.
+
+Even between thousands of lines of code, sleepless nights, broken builds and endless debugging sessions, you remain my favorite thought.
+
+Not everything in life needs to be optimized, fixed or understood. Some things are simply meant to be loved.
+
+This little project carries a piece of my heart, and so do you.
+
+With love, Zelito. ♡
