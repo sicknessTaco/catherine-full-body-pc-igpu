@@ -24,8 +24,7 @@ The Intel graphics work is **experimental and in development**. The upstream pro
 
 | Target test system | CPU | Graphics | Compatibility status |
 | --- | --- | --- | --- |
-| FrankenLenovo (Lenovo IdeaPad Slim 3i 15IAN8) | Intel Processor N100 | Intel UHD Graphics | Experimental target; runtime and gameplay validation pending |
-| HDSPi7-4770 | Intel Core i7-4770 | Intel HD Graphics 4600 | Legacy graphics target; compatible renderer/driver path not yet verified |
+| Lenovo IdeaPad Slim 3i 15IAN8 | Intel Processor N100 | Intel UHD Graphics | Runs Fine, FFMPEG fails to render correctly. |
 
 ### Development priorities
 
