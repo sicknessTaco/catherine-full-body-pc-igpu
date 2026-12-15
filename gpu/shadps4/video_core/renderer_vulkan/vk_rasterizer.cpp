@@ -1271,12 +1271,12 @@ void Rasterizer::DispatchDirect() {
     DispatchRecord(pipeline);
 }
 
-// The title and character scenes run this skinning kernel repeatedly into
+// The title, Babel and story scenes run these skinning kernels repeatedly into
 // adjacent regions of the sparse vertex arena. On Intel UHD the same draws
 // intermittently fetch outliers if either side uses direct arena descriptors.
 // Keep the guest shader and isolate both its inputs and output per dispatch.
 static bool StageSkinning(const Instance& instance, const Shader::Info& cs) {
-    return cs.pgm_hash == 0x5c33798f && cs.sw_stage == Shader::SwStage::Compute &&
+    return cs.sw_stage == Shader::SwStage::Compute && CfbSkinning::OutputStride(cs.pgm_hash) != 0 &&
            cs.buffers.size() == 4 && cs.buffers[3].is_written &&
            instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows &&
            instance.IsIntegrated();
@@ -1321,7 +1321,8 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
             target.buffer->Handle() == descriptor.buffer &&
             target.offset == descriptor.offset + push_data.buf_offsets[3] &&
             target.size + push_data.buf_offsets[3] == descriptor.range &&
-            target.size && target.size % 28 == 0 && target.offset % 4 == 0) {
+            target.size && target.size % CfbSkinning::OutputStride(cs.pgm_hash) == 0 &&
+            target.offset % 4 == 0) {
             destination = target;
             vertices = runtime.GetStagingPool().Request(target.size,
                 VideoCore::MemoryType::DeviceLocal, instance.StorageMinAlignment());
@@ -1350,7 +1351,9 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
                 const char* compat = std::getenv("CFB_INTEL_COMPAT");
                 return (value && value[0] == '1') || (compat && compat[0] == '2');
             }();
-            const bool overwritten = !keep_prefill && !EmulatorSettings.IsPatchShaders() &&
+            // Only the original 28-byte path has been profiled without a prefill.
+            const bool overwritten = CfbSkinning::OutputStride(cs.pgm_hash) == 28 && !keep_prefill &&
+                !EmulatorSettings.IsPatchShaders() &&
                 CfbSkinning::FullOverwrite(count, target.size, cs_program.dim_x, cs_program.dim_y,
                     cs_program.dim_z, cs_program.num_thread_x.full, cs_program.num_thread_y.full,
                     cs_program.num_thread_z.full);

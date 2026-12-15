@@ -4,6 +4,17 @@
 #include <cstdint>
 
 namespace CfbSkinning {
+// The three observed kernels use different packed vertex layouts.
+// Unknown programs must not inherit either layout.
+constexpr std::uint32_t OutputStride(std::uint64_t hash) {
+    switch (hash) {
+    case 0xa8f05d85: return 24; // 56-byte source, six output dwords
+    case 0x5c33798f: return 28; // 60-byte source, seven output dwords
+    case 0x43e18da1: return 40; // 72-byte source, ten output dwords
+    default: return 0;
+    }
+}
+
 // Only for the unpatched 0x5c33798f program. Its sole branch tests the
 // invocation index against the first input word. Each active lane writes
 // seven consecutive dwords, with no loads from the output.

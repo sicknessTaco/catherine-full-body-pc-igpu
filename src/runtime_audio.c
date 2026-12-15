@@ -42,6 +42,9 @@ typedef struct {
     int stats;
     uint64_t stat_start_ns, stat_last_ns, stat_max_gap_ns; /* CFB_AUDIO_STATS */
     unsigned stat_starved, stat_buffers; int stat_min_queued;
+    unsigned stat_bursts, stat_repeat, stat_silent, stat_signal_repeat;
+    unsigned char recent[2][256*2*sizeof(float)]; /* diagnostics only, never written to disk */
+    unsigned recent_index;
 } Port;
 typedef struct { uint16_t output; uint8_t channel, reserved; int16_t volume; uint16_t reroute; uint64_t flag, reserved64[2]; } PortState;
 _Static_assert(sizeof(PortState)==32,"AudioOut port state layout");
@@ -102,6 +105,49 @@ static size_t downmix_stereo(unsigned char *buf, size_t frames, int is_float) {
     }
     return frames*2*(is_float ? 4u : 2u);
 }
+/* The movie mixer feeds three 7.1 float ports every 256 samples. Fold gain,
+   channel order and stereo downmix into one pass. Preserve the original
+   order of additions, including the swapped surround pair in PS4 layout. */
+static size_t convert_audio(const Port *p, const void *data, unsigned char *out) {
+    const size_t frames=(size_t)p->frames;
+    const size_t bytes=frames*(size_t)p->channels*(size_t)p->sample_bytes;
+    float gain[8];
+    int unity=1;
+    for (int c=0;c<p->channels;++c) {
+        gain[c]=(float)p->volume[c]/VOLUME_0DB;
+        unity &= p->volume[c]==VOLUME_0DB;
+    }
+    if (p->downmix && p->is_float) {
+        const int back=p->std_layout ? 4 : 6, side=p->std_layout ? 6 : 4;
+        for (size_t f=0;f<frames;++f) {
+            float s[8], lr[2];
+            memcpy(s,(const unsigned char *)data+f*sizeof(s),sizeof(s));
+            for (int c=0;c<8;++c) s[c]*=gain[c];
+            for (int c=0;c<2;++c) {
+                float v=s[c]+0.70710678f*(s[2]+s[back+c]+s[side+c]);
+                lr[c]=v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v;
+            }
+            memcpy(out+f*sizeof(lr),lr,sizeof(lr));
+        }
+        return frames*2*sizeof(float);
+    }
+    if (unity && (p->channels!=8 || p->std_layout) && !p->downmix) {
+        memcpy(out,data,bytes);
+        return bytes;
+    }
+    static const int remap[8]={0,1,2,3,6,7,4,5};
+    for (size_t f=0;f<frames;++f) for (int c=0;c<p->channels;++c) {
+        int target=p->channels==8 && !p->std_layout ? remap[c] : c;
+        size_t from=f*(size_t)p->channels+(size_t)c, to=f*(size_t)p->channels+(size_t)target;
+        if (p->is_float) {
+            float v; memcpy(&v,(const char *)data+from*4,4); v*=gain[c]; memcpy(out+to*4,&v,4);
+        } else {
+            int16_t v; memcpy(&v,(const char *)data+from*2,2); v=(int16_t)((float)v*gain[c]); memcpy(out+to*2,&v,2);
+        }
+    }
+    return p->downmix ? downmix_stereo(out,frames,p->is_float) : bytes;
+}
+
 static Port *port_of(int32_t handle, int32_t *error) {
     int id=handle & 0xff;
     if ((handle & 0x3f000000)!=0x20000000 || id>=PORTS) { *error=ERR_INVALID_PORT; return NULL; }
@@ -184,23 +230,36 @@ static int32_t output_port(int32_t handle, const void *data, int pace) {
     pthread_mutex_unlock(&table_lock);
     if (!p) return error;
     pthread_mutex_lock(&p->lock);
-    size_t samples=(size_t)p->frames*(size_t)p->channels, bytes=samples*(size_t)p->sample_bytes;
+    size_t samples=(size_t)p->frames*(size_t)p->channels;
     uint64_t period=(uint64_t)p->frames*1000000000u/48000u;
     if (data) {
         /* Apply per-channel volume and map PS4 8ch (L R C LFE SL SR BL BR) to SDL 7.1 order. */
         unsigned char converted[2048*8*4];
-        static const int remap[8]={0,1,2,3,6,7,4,5};
-        for (size_t f=0;f<(size_t)p->frames;++f) for (int c=0;c<p->channels;++c) {
-            int target=p->channels==8 && !p->std_layout ? remap[c] : c;
-            size_t from=f*(size_t)p->channels+(size_t)c, to=f*(size_t)p->channels+(size_t)target;
-            float gain=(float)p->volume[c]/VOLUME_0DB;
-            if (p->is_float) { float v; memcpy(&v,(const char *)data+from*4,4); v*=gain; memcpy(converted+to*4,&v,4); }
-            else { int16_t v; memcpy(&v,(const char *)data+from*2,2); v=(int16_t)((float)v*gain); memcpy(converted+to*2,&v,2); }
-        }
-        if (p->downmix) bytes=downmix_stereo(converted,(size_t)p->frames,p->is_float);
+        const size_t bytes=convert_audio(p,data,converted);
         if (p->dump) fwrite(converted,1,bytes,p->dump);
+        if (pace) {
+            uint64_t now=now_ns();
+            if (!p->next_deadline_ns || now>=p->next_deadline_ns+period) p->next_deadline_ns=now;
+            else sleep_until(p->next_deadline_ns);
+            p->next_deadline_ns+=period;
+        }
         if (p->stats) {
             uint64_t now=now_ns();
+            if (p->stat_last_ns && now-p->stat_last_ns<period/2) ++p->stat_bursts;
+            if (bytes<=sizeof(p->recent[0])) {
+                static const unsigned char silence[sizeof(p->recent[0])];
+                unsigned char *previous=p->recent[p->recent_index++ & 1u];
+                if (!memcmp(converted,silence,bytes)) ++p->stat_silent;
+                else if (!memcmp(converted,previous,bytes)) {
+                    ++p->stat_repeat;
+                    if (p->is_float) for (size_t i=0;i<bytes;i+=sizeof(float)) {
+                        float v;
+                        memcpy(&v,converted+i,sizeof(v));
+                        if (v>0.0001f || v< -0.0001f) { ++p->stat_signal_repeat; break; }
+                    }
+                }
+                memcpy(previous,converted,bytes);
+            }
             if (!p->stat_start_ns) { p->stat_start_ns=now; p->stat_min_queued=1<<30; }
             else if (now-p->stat_last_ns>p->stat_max_gap_ns) p->stat_max_gap_ns=now-p->stat_last_ns;
             p->stat_last_ns=now; ++p->stat_buffers;
@@ -210,17 +269,12 @@ static int32_t output_port(int32_t handle, const void *data, int pace) {
                 if (queued==0) ++p->stat_starved;
             }
             if (now-p->stat_start_ns>=5000000000u) {
-                printf("Audio stats port %d: %u buffers/5s (expected %u), max gap %.2f ms, min queued %d bytes, starved %u\n",
+                printf("Audio stats port %d: %u buffers/5s (expected %u), max gap %.2f ms, min queued %d bytes, starved %u, bursts %u, repeat2 %u, silent %u, repeat2 above -80dBFS %u\n",
                        (int)(p-ports),p->stat_buffers,(unsigned)(5u*48000u/(unsigned)p->frames),p->stat_max_gap_ns/1e6,
-                       p->stat_min_queued,p->stat_starved);
+                       p->stat_min_queued,p->stat_starved,p->stat_bursts,p->stat_repeat,p->stat_silent,p->stat_signal_repeat);
+                p->stat_bursts=p->stat_repeat=p->stat_silent=p->stat_signal_repeat=0;
                 p->stat_start_ns=now; p->stat_max_gap_ns=0; p->stat_starved=0; p->stat_buffers=0; p->stat_min_queued=1<<30;
             }
-        }
-        if (pace) {
-            uint64_t now=now_ns();
-            if (!p->next_deadline_ns || now>=p->next_deadline_ns+period) p->next_deadline_ns=now; /* avoid catch-up bursts */
-            else sleep_until(p->next_deadline_ns);
-            p->next_deadline_ns+=period;
         }
         if (p->stream) {
             /* The device drains the queue in quanta (21 ms on PipeWire), so the level

@@ -1,0 +1,60 @@
+category	source	es-419	status	notes
+ui	All rights reserved.	Todos los derechos reservados	approved	Title screen copyright
+stage	Altar	Altar	approved	Babel stage 1
+ui	Arena Rank	Ranking de la Arena	approved	Piano menu artwork row 20
+mechanic	Autoplay	Autoplay	approved	Automatic climbing on Safety/Easy
+stage	Axis Mundi	Axis Mundi	approved	Babel stage 4; proper name
+mode	Babel	Babel	approved	Challenge tower mode; kept as proper noun
+ui	Babel Rank	Ranking del Babel	approved	Piano menu artwork row 16
+character	Boss	Jefe	approved	Bar owner (Master/Boss)
+ui	Casual Match	Partida casual	approved	Online Arena; sentence case
+character	Catherine	Catherine	approved	Character name preserved
+mode	Classic Mode	Modo Clasico	approved	Original puzzle mode
+mode	Colosseum	Coliseo	approved	Local versus mode
+mechanic	Combination block	Bloque combinado	approved	Multi-cube Remix Mode block
+mechanic	Confessional	Confesionario	approved	Nightmare Q&A booth
+mode	Config	Configuración	approved	Settings menu
+difficulty	Easy	Fácil	approved	Beginner difficulty
+character	Erica	Erica	approved	Character name preserved
+mode	Exit Game	Salir del Juego	approved	Native sixth piano menu option
+ui	Friend Match	Partida con amigos	approved	Online Arena; sentence case
+mode	Golden Playhouse	Teatro Dorado	approved	Main story mode; matches piano menu artwork plan
+difficulty	Hard	Dificil	approved	Advanced difficulty
+character	Jonny	Jonny	approved	Character name preserved
+character	Katherine	Katherine	approved	Character name preserved
+mechanic	Landing	Zona Segura	approved	Safe area between nightmare stages
+mode	Load Game	Cargar Juego	approved	Piano menu
+stage	Menhir	Menhir	approved	Babel stage 2
+character	Midnight Venus	Venus Nocturna	approved	Trisha's title
+mode	New Game	Juego Nuevo	approved	Piano menu
+difficulty	Normal	Normal	approved	Standard difficulty
+stage	Obelisk	Obelisk	approved	Babel stage 3
+mode	Online Arena	Arena Online	approved	Online multiplayer mode
+character	Orlando	Orlando	approved	Character name preserved
+mode	Pair	Pares	approved	Babel, Records
+ui	Pause menu	Menu de pausa	approved	In-game pause menu
+ui	Phantom Thieves	Ladrones Fantasma	approved	Persona 5 loading quotes
+ui	Player 1	Jugador 1	approved	Never J1/1J/P1/1P
+ui	Player 2	Jugador 2	approved	Never J2/2J/P2/2P
+ui	Press Any Button	Presiona cualquier botón	approved	Title screen artwork
+ui	Puzzle	Rompecabezas	approved	Never puzle
+ui	Puzzle Type	Tipo de Rompecabezas	approved	Piano header artwork only: the header lettering has no q, b, r or Ã§
+ui	Ranked Match	Partida Ranked	approved	Online Arena; sentence case
+mode	Rapunzel	Rapunzel	approved	Arcade minigame in Stray Sheep
+ui	Records	Records	approved	Piano menu and Records screen
+mechanic	Registry Desk	Registro	approved	Landing sheep desk for techniques
+mode	Remix Mode	Modo Remix	approved	Full Body puzzle mode with combination blocks
+ui	Retry Assist	Asistente de reintento	approved	Settings and item tutorial
+character	Rin	Rin	approved	Character name preserved
+difficulty	Safety	Seguro	approved	No time limit, skip & autoplay available
+mode	Single	Solo	approved	Babel, Records
+mechanic	Skip	Saltar	approved	Skip stage on Safety difficulty
+ui	Stage	Fase	approved	Puzzle, Babel and Colosseum stages
+ui	Steps	Pasos	approved	Babel height counter
+mechanic	Stray Sheep	Stray Sheep	approved	Bar name; kept as proper noun
+ui	Title Screen	Menu principal	approved	Main title screen
+character	Toby	Toby	approved	Character name preserved
+character	Trisha	Trisha	approved	"Character name preserved (""The Midnight Venus"" -> ""A VÃªnus da Meia-Noite"")"
+mechanic	Undo	Deshacer	approved	Rewind block move (L1/LB)
+character	Vincent Brooks	Vincent Brooks	approved	Character name preserved
+ui	Wireless controller	Control Inalambrico	approved	System messages

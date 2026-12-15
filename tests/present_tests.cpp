@@ -537,6 +537,11 @@ void TestProductionWiring() {
 
 void TestSkinningCoverage() {
     using CfbSkinning::FullOverwrite;
+    CHECK(CfbSkinning::OutputStride(0xa8f05d85) == 24);
+    CHECK(CfbSkinning::OutputStride(0x5c33798f) == 28);
+    CHECK(CfbSkinning::OutputStride(0x43e18da1) == 40);
+    CHECK(CfbSkinning::OutputStride(0) == 0);
+    CHECK(CfbSkinning::OutputStride(0x143e18da1ULL) == 0);
     CHECK(FullOverwrite(1, 28, 1, 1, 1, 64, 1, 1));
     CHECK(FullOverwrite(64, 1792, 1, 1, 1, 64, 1, 1));
     CHECK(FullOverwrite(65, 1820, 2, 1, 1, 64, 1, 1));

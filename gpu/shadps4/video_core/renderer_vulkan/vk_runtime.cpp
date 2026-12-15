@@ -3,6 +3,7 @@
 
 #include <boost/container/small_vector.hpp>
 #include "cfb_toggles.h"
+#include "cfb_movie_surface.h"
 #include "common/alignment.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
@@ -102,6 +103,16 @@ static u32 BufferImageCopySize(const vk::BufferImageCopy& copy, const vk::Format
 Runtime::Runtime(const Instance& instance_, Scheduler& scheduler_)
     : instance{instance_}, scheduler{scheduler_}, staging_pool{instance_, scheduler_} {
     blit_helper = std::make_unique<VideoCore::BlitHelper>(instance, scheduler);
+    const auto* cache = std::getenv("CFB_MOVIE_CACHE");
+    if (cache && *cache && instance.IsIntegrated() &&
+        instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows) {
+        const auto flags = instance.GetPhysicalDevice().getFormatProperties(
+            vk::Format::eR8G8B8A8Unorm).optimalTilingFeatures;
+        constexpr auto needed = vk::FormatFeatureFlagBits::eBlitSrc |
+                                vk::FormatFeatureFlagBits::eBlitDst |
+                                vk::FormatFeatureFlagBits::eSampledImageFilterLinear;
+        CfbMovieSurface::supported.store((flags & needed) == needed);
+    }
 
     memory_barrier.dstStageMask = vk::PipelineStageFlagBits2::eAllCommands;
     memory_barrier.dstAccessMask =
@@ -233,8 +244,19 @@ void Runtime::UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
     scheduler.EndRendering();
     const TransferMark mark{*this, "image upload", *dst};
 
+    // CRI converts only the picture rectangle but retains the USM's original
+    // RGBA texture and UVs. Enlarge just that rectangle, before UI composition.
+    const bool movie = dst->info.size.width == CfbMovieSurface::CanvasW &&
+                       dst->info.size.height == CfbMovieSurface::CanvasH &&
+                       dst->info.pixel_format == vk::Format::eR8G8B8A8Unorm &&
+                       dst->info.resources.levels == 1 && dst->info.resources.layers == 1 &&
+                       dst->info.num_samples == 1 && upload_copies.size() == 1 &&
+                       upload_copies[0].imageOffset == vk::Offset3D{} &&
+                       upload_copies[0].imageExtent == vk::Extent3D{1920, 1088, 1} &&
+                       CfbMovieSurface::direct_streams.load() == 1;
     bool needs_flush =
-        Transit(dst, vk::ImageLayout::eTransferDstOptimal, vk::PipelineStageFlagBits2::eCopy,
+        Transit(dst, vk::ImageLayout::eTransferDstOptimal,
+                movie ? vk::PipelineStageFlagBits2::eBlit : vk::PipelineStageFlagBits2::eCopy,
                 vk::AccessFlagBits2::eTransferWrite);
     for (const auto& copy : upload_copies) {
         const auto copy_size = BufferImageCopySize(copy, dst->info.pixel_format);
@@ -244,11 +266,62 @@ void Runtime::UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
         FlushBarriers();
     }
 
-    scheduler.Record([src_handle = src->Handle(), image = dst->GetImage(),
-                      regions = scheduler.RecordData(upload_copies)](vk::CommandBuffer cmdbuf) {
-        cmdbuf.copyBufferToImage(src_handle, image, vk::ImageLayout::eTransferDstOptimal,
-                                 regions.size(), regions.data());
-    });
+    if (movie) {
+        if (!movie_surface) {
+            movie_surface = VideoCore::UniqueImage(instance.GetDevice(), instance.GetAllocator());
+            movie_surface.Create({
+                .imageType = vk::ImageType::e2D,
+                .format = vk::Format::eR8G8B8A8Unorm,
+                .extent = {CfbMovieSurface::Width, CfbMovieSurface::Height, 1},
+                .mipLevels = 1, .arrayLayers = 1, .samples = vk::SampleCountFlagBits::e1,
+                .tiling = vk::ImageTiling::eOptimal,
+                .usage = vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst,
+            });
+            std::printf("Movie: Vulkan 1280x720 -> 1920x1088 before UI composition\n");
+        }
+        auto copy = upload_copies.front();
+        if (!copy.bufferRowLength) copy.bufferRowLength = copy.imageExtent.width;
+        if (!copy.bufferImageHeight) copy.bufferImageHeight = copy.imageExtent.height;
+        copy.imageExtent = vk::Extent3D{CfbMovieSurface::Width, CfbMovieSurface::Height, 1};
+        scheduler.Record([src_handle = src->Handle(), image = dst->GetImage(),
+                          scratch = movie_surface.image, copy](vk::CommandBuffer cmd) {
+            constexpr auto from = vk::ImageLayout::eTransferSrcOptimal;
+            constexpr auto to = vk::ImageLayout::eTransferDstOptimal;
+            // The previous blit must finish reading before the next upload.
+            // The entire scratch image is overwritten so its contents may be discarded.
+            vk::ImageMemoryBarrier2 barrier{
+                .srcStageMask = vk::PipelineStageFlagBits2::eBlit,
+                .srcAccessMask = vk::AccessFlagBits2::eTransferRead,
+                .dstStageMask = vk::PipelineStageFlagBits2::eCopy,
+                .dstAccessMask = vk::AccessFlagBits2::eTransferWrite,
+                .oldLayout = vk::ImageLayout::eUndefined, .newLayout = to,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = scratch, .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
+            };
+            cmd.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &barrier});
+            cmd.copyBufferToImage(src_handle, scratch, to, 1, &copy);
+            std::swap(barrier.srcStageMask, barrier.dstStageMask);
+            std::swap(barrier.srcAccessMask, barrier.dstAccessMask);
+            barrier.oldLayout = to;
+            barrier.newLayout = from;
+            cmd.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &barrier});
+            constexpr vk::ImageSubresourceLayers layer{vk::ImageAspectFlagBits::eColor, 0, 0, 1};
+            const vk::ImageBlit region{
+                .srcSubresource = layer,
+                .srcOffsets = std::array{vk::Offset3D{}, vk::Offset3D{1280, 720, 1}},
+                .dstSubresource = layer,
+                .dstOffsets = std::array{vk::Offset3D{}, vk::Offset3D{1920, 1088, 1}},
+            };
+            cmd.blitImage(scratch, from, image, to, region, vk::Filter::eLinear);
+        });
+    } else {
+        scheduler.Record([src_handle = src->Handle(), image = dst->GetImage(),
+                          regions = scheduler.RecordData(upload_copies)](vk::CommandBuffer cmdbuf) {
+            cmdbuf.copyBufferToImage(src_handle, image, vk::ImageLayout::eTransferDstOptimal,
+                                     regions.size(), regions.data());
+        });
+    }
 
     for (const auto& copy : upload_copies) {
         const auto copy_size = BufferImageCopySize(copy, dst->info.pixel_format);

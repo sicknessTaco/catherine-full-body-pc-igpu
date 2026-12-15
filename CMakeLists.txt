@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(catherine_full_body_pc LANGUAGES C CXX)
-set(CFB_PORT_VERSION "0.1.1-igpu.3")
+set(CFB_PORT_VERSION "0.1.1-igpu.4")
 
 if (NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "Build with Clang: MSYS2 CLANG64 (tools\\build.ps1) on Windows, tools/build.sh on Linux.")
@@ -427,6 +427,12 @@ target_include_directories(cfb-runtime-tests PRIVATE src)
 target_compile_options(cfb-runtime-tests PRIVATE -Wall -Wextra -Werror)
 target_compile_definitions(cfb-runtime-tests PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000007)
 target_link_libraries(cfb-runtime-tests PRIVATE ${CFB_MEMORY_LIBS} ${CFB_CRYPTO_LIBS} ${CFB_THREAD_LIBS})
+
+add_executable(cfb-audio-tests EXCLUDE_FROM_ALL tests/audio_tests.c)
+target_include_directories(cfb-audio-tests PRIVATE src)
+target_compile_options(cfb-audio-tests PRIVATE -Wall -Wextra -Werror)
+target_compile_definitions(cfb-audio-tests PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000007)
+target_link_libraries(cfb-audio-tests PRIVATE SDL3::SDL3 ${CFB_THREAD_LIBS})
 
 if (WIN32)
     # Focused tests of the sparse Windows guest memory backing (tools\test.ps1); not part of the default build.

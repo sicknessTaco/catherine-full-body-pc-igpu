@@ -18,6 +18,7 @@
 #include "common/logging/log.h"
 #include "video_utils.h"
 #include "videodec2_impl.h"
+#include "scaled_track.h"
 #include "videodec_error.h"
 
 extern "C" {
@@ -291,14 +292,17 @@ void VdecDecoder::Remember(AVPacketPtr packet) {
 }
 
 bool VdecDecoder::RecoverOnCpu(bool flushing) {
-    if (!m_codec_context->hw_device_ctx || !m_history_valid || m_history.empty()) return false;
+    if ((!m_scaled && !m_codec_context->hw_device_ctx) || !m_history_valid || m_history.empty())
+        return false;
     const AVCodec* codec = m_codec_context->codec;
     AVCodecContextPtr cpu{avcodec_alloc_context3(codec), &ReleaseAVCodecContext};
     if (!cpu) return false;
     cpu->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
     if (avcodec_open2(cpu.get(), codec, nullptr) < 0) return false;
-    std::fprintf(stderr, "Movie: D3D11VA failed, switching to CPU. Replaying %zu packets, "
-                 "%zu pictures already delivered\n", m_history.size(), m_delivered);
+    std::fprintf(stderr, "Movie: %s failed, switching to CPU. Replaying %zu packets, "
+                 "%zu pictures already delivered\n", m_scaled ? "scaled track" : "D3D11VA",
+                 m_history.size(), m_delivered);
+    m_scaled.reset();
     m_frame_queue = {};
     m_codec_context = std::move(cpu);
     size_t skip = m_delivered;
@@ -340,6 +344,9 @@ s32 VdecDecoder::Decode(const OrbisVideodec2InputData& input_data,
     }
 
     static const bool stats = std::getenv("CFB_VIDEO_STATS") != nullptr;
+    // A new stream may follow EOF without an explicit guest Reset. Keep the
+    // last surface valid until then, including when diagnostics are disabled.
+    if (m_drained) Reset();
     CfbLatency::Sample trace;
     const u64 started = stats ? MovieTimeUs() : 0;
     AVPacketPtr packet{nullptr, &ReleaseAVPacket};
@@ -360,6 +367,45 @@ s32 VdecDecoder::Decode(const OrbisVideodec2InputData& input_data,
     packet->dts = input_data.dts_data;
     packet->opaque = reinterpret_cast<void*>(input_data.attached_data);
 
+    if (!m_inputs && !m_scaled && m_codec_context->codec_id == AV_CODEC_ID_H264) {
+        const char* folder = std::getenv("CFB_MOVIE_CACHE");
+        if (folder && *folder && HasSequenceHeader(*packet, true)) {
+            auto candidate = std::make_unique<ScaledTrack>();
+            if (candidate->Open(folder, *packet)) m_scaled = std::move(candidate);
+            else if (stats) std::fprintf(stderr, "Movie: no matching local 720p track (%d bytes)\n",
+                                         packet->size);
+        }
+    }
+    if (m_scaled) {
+        // Keep enough of the ORIGINAL bitstream to resume at the exact picture
+        // if the cache ends, is corrupt, or no longer matches a guest seek.
+        const auto input = trace.Mark();
+        if (!m_receive) m_receive.reset(av_frame_alloc());
+        if (m_receive && m_history.size() < 240 &&
+            size_t(packet->size) <= 16 * 1024 * 1024 - m_history_bytes &&
+            av_packet_make_refcounted(packet.get()) >= 0 && m_scaled->Next(*packet, *m_receive)) {
+            if (!m_inputs) {
+                // Picture-text overlays require pixels in the original coordinate space.
+                m_scaled->direct = CfbMovieSurface::supported.load() &&
+                                   !g_frame_observer.load(std::memory_order_acquire);
+                if (m_scaled->direct) ++CfbMovieSurface::direct_streams;
+                std::fprintf(stderr, "Movie: verified local 720p video track, %s scaling\n",
+                             m_scaled->direct ? "Vulkan" : "CPU");
+            }
+            const auto sent = trace.Mark();
+            Remember(std::move(packet));
+            m_frame_queue.push(std::move(m_receive));
+            if (m_spare_frame) m_receive = std::move(m_spare_frame);
+            ++m_inputs;
+            const auto drained = trace.Mark();
+            const auto result = Deliver(frame_buffer, output_info, false);
+            trace.Finish("decode", m_inputs, input, sent, drained);
+            return result;
+        }
+        if (m_receive) av_frame_unref(m_receive.get());
+        if (m_inputs && !RecoverOnCpu(false)) return ORBIS_VIDEODEC2_ERROR_API_FAIL;
+        m_scaled.reset();
+    }
     const bool hw = m_codec_context->hw_device_ctx != nullptr;
     // Make the packet ref-counted once, as send_packet otherwise copies the
     // unpadded guest input internally. Never retain guest memory.
@@ -423,7 +469,7 @@ s32 VdecDecoder::Flush(OrbisVideodec2FrameBuffer& frame_buffer,
     output_info.is_valid = false;
     output_info.picture_count = 0;
 
-    if (m_frame_queue.empty()) {
+    if (m_frame_queue.empty() && !m_scaled) {
         const int ret = avcodec_send_packet(m_codec_context.get(), nullptr);
         if (((ret < 0 && ret != AVERROR_EOF) || !DrainFrames()) && !RecoverOnCpu(true))
             return ORBIS_VIDEODEC2_ERROR_API_FAIL;
@@ -434,15 +480,15 @@ s32 VdecDecoder::Flush(OrbisVideodec2FrameBuffer& frame_buffer,
 s32 VdecDecoder::Deliver(OrbisVideodec2FrameBuffer& frame_buffer,
                          OrbisVideodec2OutputInfo& output_info, bool flushing) {
     if (m_frame_queue.empty()) {
-        if (flushing && m_inputs && std::getenv("CFB_VIDEO_STATS")) {
+        if (flushing && m_inputs && !m_drained && std::getenv("CFB_VIDEO_STATS")) {
             std::fprintf(stderr, "Movie: drain complete, %llu packets, %llu pictures, "
                          "%llu hardware transfers, %llu unmatched packets\n",
                          static_cast<unsigned long long>(m_inputs),
                          static_cast<unsigned long long>(m_outputs),
                          static_cast<unsigned long long>(m_transfers),
                          static_cast<unsigned long long>(m_inputs > m_outputs ? m_inputs - m_outputs : 0));
-            m_inputs = m_outputs = m_transfers = 0;
         }
+        if (flushing) m_drained = true;
         return ORBIS_OK;
     }
 
@@ -465,13 +511,13 @@ s32 VdecDecoder::Deliver(OrbisVideodec2FrameBuffer& frame_buffer,
     const auto result = WriteOutput(frame, frame_buffer, output_info);
     av_frame_unref(frame.get());
     if (!m_spare_frame) m_spare_frame = std::move(frame);
-    if (gpu && result == ORBIS_VIDEODEC2_ERROR_API_FAIL && RecoverOnCpu(flushing))
+    if ((gpu || m_scaled) && result == ORBIS_VIDEODEC2_ERROR_API_FAIL && RecoverOnCpu(flushing))
         return Deliver(frame_buffer, output_info, flushing);
     if (result == ORBIS_OK) {
         ++m_outputs;
         m_transfers += gpu;
     }
-    if (result == ORBIS_OK && m_codec_context->hw_device_ctx) {
+    if (result == ORBIS_OK && (m_scaled || m_codec_context->hw_device_ctx)) {
         if (!m_history_valid) {
             if (m_preceding) --m_preceding;
             return result;
@@ -492,6 +538,8 @@ s32 VdecDecoder::Reset() {
     }
     m_frame_queue = {};
     m_stats = {};
+    m_scaled.reset();
+    m_drained = false;
     m_inputs = m_outputs = m_transfers = 0;
     m_preceding = 0;
     m_history.clear();
@@ -505,7 +553,7 @@ s32 VdecDecoder::WriteOutput(AVFramePtr& frame, OrbisVideodec2FrameBuffer& frame
                              OrbisVideodec2OutputInfo& output_info) {
     const bool hardware = frame->format == AV_PIX_FMT_D3D11;
     CfbLatency::Sample trace;
-    if (!hardware && m_codec_context->hw_device_ctx && !m_delivered)
+    if (!m_scaled && !hardware && m_codec_context->hw_device_ctx && !m_delivered)
         std::fprintf(stderr, "Movie: software pixel format fallback %s\n",
                      av_get_pix_fmt_name(static_cast<AVPixelFormat>(frame->format)));
     if (hardware) {
@@ -540,7 +588,12 @@ s32 VdecDecoder::WriteOutput(AVFramePtr& frame, OrbisVideodec2FrameBuffer& frame
     const bool is_avc = m_codec_context->codec_id == AV_CODEC_ID_H264;
     const u64 info_size =
         is_avc ? sizeof(OrbisVideodec2AvcPictureInfo) : sizeof(OrbisVideodec2HevcPictureInfo);
-    const OutputGeometry geometry = GeometryOf(*frame);
+    // Restore the original canvas before the game's UI and subtitle passes.
+    const bool expand = m_scaled && !m_scaled->direct;
+    const OutputGeometry geometry = expand
+        ? OutputGeometry{ScaledTrack::CanvasW, ScaledTrack::CanvasW, ScaledTrack::CanvasH,
+                         ScaledTrack::CanvasW * ScaledTrack::CanvasH * 3 / 2}
+        : GeometryOf(*frame);
 
     auto* const pixels = static_cast<u8*>(frame_buffer.frame_buffer);
     if (!pixels || frame_buffer.frame_buffer_size < geometry.size + info_size) {
@@ -549,7 +602,9 @@ s32 VdecDecoder::WriteOutput(AVFramePtr& frame, OrbisVideodec2FrameBuffer& frame
         return ORBIS_VIDEODEC2_ERROR_FRAME_BUFFER_SIZE;
     }
     const auto prepared = trace.Mark();
-    if (direct_download) {
+    if (expand) {
+        if (!m_scaled->Copy(*frame, pixels)) return ORBIS_VIDEODEC2_ERROR_API_FAIL;
+    } else if (direct_download) {
         if (!DownloadNV12(pixels, geometry, *frame)) {
             LOG_ERROR(Lib_Vdec2, "D3D11VA readback failed");
             return ORBIS_VIDEODEC2_ERROR_API_FAIL;
@@ -561,8 +616,9 @@ s32 VdecDecoder::WriteOutput(AVFramePtr& frame, OrbisVideodec2FrameBuffer& frame
     frame_buffer.is_accepted = true;
     if (const CfbVideoFrameObserver observer = g_frame_observer.load(std::memory_order_acquire)) {
         u8* const luma = static_cast<u8*>(frame_buffer.frame_buffer);
-        observer(this, luma, luma + u64{geometry.pitch} * geometry.height, geometry.pitch, u32(frame->width),
-                 u32(frame->height), frame->pts);
+        observer(this, luma, luma + u64{geometry.pitch} * geometry.height, geometry.pitch,
+                 m_scaled ? geometry.width : u32(frame->width),
+                 m_scaled ? geometry.height : u32(frame->height), frame->pts);
     }
 
     const auto observed = trace.Mark();
@@ -575,6 +631,12 @@ s32 VdecDecoder::WriteOutput(AVFramePtr& frame, OrbisVideodec2FrameBuffer& frame
                      frame->width, frame->height,
                      direct_download ? "D3D11VA NV12" : hardware ? "D3D11VA converted" :
                      frame->format == AV_PIX_FMT_YUV420P ? "CPU YUV420P" : "CPU NV12");
+    }
+    if (!m_scaled && m_outputs < 3 && std::getenv("CFB_VIDEO_STATS")) {
+        const AVRational rate = m_codec_context->framerate;
+        std::fprintf(stderr, "Movie timing: output %llu, PTS %lld, coded fps %d/%d, delivery %llu us\n",
+                     static_cast<unsigned long long>(m_outputs + 1), static_cast<long long>(frame->pts),
+                     rate.num, rate.den, static_cast<unsigned long long>(copied));
     }
 
     output_info.is_valid = true;
@@ -595,14 +657,21 @@ s32 VdecDecoder::WriteOutput(AVFramePtr& frame, OrbisVideodec2FrameBuffer& frame
 
     u8* const picture_info = static_cast<u8*>(output_info.frame_buffer) + output_info.frame_buffer_size;
     if (is_avc) {
-        FillAvcPictureInfo(*reinterpret_cast<OrbisVideodec2AvcPictureInfo*>(picture_info), *frame,
-                           *m_codec_context, geometry);
+        auto& info = *reinterpret_cast<OrbisVideodec2AvcPictureInfo*>(picture_info);
+        FillAvcPictureInfo(info, *frame, *m_codec_context, geometry);
+        if (m_scaled) {
+            info.profile_idc = m_scaled->profile;
+            info.level_idc = m_scaled->level;
+            info.frame_cropping_flag = 0;
+            info.frame_crop_right_offset = info.frame_crop_bottom_offset = 0;
+        }
     } else {
         FillHevcPictureInfo(*reinterpret_cast<OrbisVideodec2HevcPictureInfo*>(picture_info),
                             *frame, geometry);
     }
 
-    trace.Finish(hardware ? "d3d11" : "cpu", m_outputs + 1, prepared, copied, observed);
+    trace.Finish(m_scaled ? "scaled" : hardware ? "d3d11" : "cpu",
+                 m_outputs + 1, prepared, copied, observed);
     return ORBIS_OK;
 }
 

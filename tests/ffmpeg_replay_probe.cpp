@@ -36,6 +36,7 @@ int main(int argc, char** argv) {
     if (argc != 5) return 1;
     std::ifstream stream(argv[1], std::ios::binary);
     const bool hevc = std::string_view(argv[2]) == "hevc";
+    const bool movie = std::string_view(argv[2]) == "avc1080";
     const unsigned count = std::strtoul(argv[3], nullptr, 10);
     fault = std::strtoul(argv[4], nullptr, 10);
     if (!stream || !count || count > 1024) return 2;
@@ -71,7 +72,8 @@ int main(int argc, char** argv) {
                 continue;
             }
             if (++frames > count || !buffer.is_accepted || output.frame_buffer_size > pixels.size() ||
-                output.frame_width != 320 || output.frame_height != 192) return 7;
+                output.frame_width != (movie ? 1920 : 320) ||
+                output.frame_height != (movie ? 1088 : 192)) return 7;
             auto* metadata = pixels.data() + output.frame_buffer_size;
             const auto check = [&]<class Info>() {
                 Info info{};
@@ -82,9 +84,12 @@ int main(int argc, char** argv) {
             };
             if (!(hevc ? check.operator()<OrbisVideodec2HevcPictureInfo>()
                        : check.operator()<OrbisVideodec2AvcPictureInfo>())) return 8;
+            if (movie) hash = 0;
             for (size_t j = 0; j < output.frame_buffer_size; ++j) hash = hash * 131 + pixels[j];
+            if (movie) std::printf("pixel %llx\n", static_cast<unsigned long long>(hash));
         }
-        if (frames != count || decoder.Reset() != 0) return 9;
+        if (frames != count) return 9;
+        if ((!movie || !std::getenv("CFB_TEST_NO_RESET")) && decoder.Reset() != 0) return 9;
         std::printf("frames %u/%u hash %llx pts %llx\n", frames, count,
                     static_cast<unsigned long long>(hash), static_cast<unsigned long long>(pts_hash));
     }

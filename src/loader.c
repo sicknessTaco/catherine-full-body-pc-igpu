@@ -516,7 +516,8 @@ static const CfbResolution *plan_game_patches(const unsigned char *image, uint64
         }
     }
     plan_jaguar_recip(image,size,build,targets,nr,patches);
-    if (cfb_skip_intro(settings_file)) {
+    const char *play_intro=getenv("CFB_PLAY_INTRO");
+    if ((!play_intro || strcmp(play_intro,"1")!=0) && cfb_skip_intro(settings_file)) {
         if (!cfb_skip_intro_plan(image,size,cfb_skip_intro_sites(build),&set,error,sizeof(error)) ||
             !cfb_patch_check_relocations(&set,targets,(size_t)nr,error,sizeof(error)) ||
             !cfb_patch_merge(patches,&set,error,sizeof(error)))

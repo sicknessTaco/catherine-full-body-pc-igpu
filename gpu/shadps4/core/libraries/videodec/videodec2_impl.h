@@ -17,6 +17,7 @@ extern "C" {
 }
 
 namespace Libraries::Videodec2 {
+class ScaledTrack;
 
 class VdecDecoder {
 public:
@@ -57,6 +58,7 @@ private:
     size_t m_history_bytes{}, m_delivered{};
     u64 m_preceding{};
     bool m_history_valid{true};
+    bool m_drained{};
     u64 m_inputs{}, m_outputs{}, m_transfers{};
     AVFramePtr m_receive{nullptr, &ReleaseAVFrame};
     AVFramePtr m_spare_frame{nullptr, &ReleaseAVFrame};
@@ -66,6 +68,7 @@ private:
 
 private:
     AVCodecContextPtr m_codec_context{nullptr, &ReleaseAVCodecContext};
+    std::unique_ptr<ScaledTrack> m_scaled;
     SwsContextPtr m_sws_context{nullptr, &ReleaseSwsContext};
     std::queue<AVFramePtr> m_frame_queue;
     struct DecodeStats {

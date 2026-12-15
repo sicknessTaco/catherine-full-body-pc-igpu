@@ -123,6 +123,7 @@ private:
     std::unique_ptr<VideoCore::BlitHelper> blit_helper;
     StagingBufferPool staging_pool;
     BarrierTracker barrier_tracker;
+    VideoCore::UniqueImage movie_surface;
     VideoCore::Image::Barriers image_barriers;
     vk::MemoryBarrier2 memory_barrier{};
     // cfb: ranges inserted into barrier_tracker since its last Clear(); re-inserting a
