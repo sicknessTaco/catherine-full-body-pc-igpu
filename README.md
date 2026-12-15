@@ -1,11 +1,11 @@
 <div align="center">
 
-# Catherine: Full Body - PC Port
+# Catherine: Full Body - PC Port (iGPU Compatibility Fork)
 
-### The PS4 version of Catherine: Full Body running natively on Windows, and experimentally on Linux and Steam Deck, with native high refresh rates up to 240 FPS, an exclusive Brazilian Portuguese translation, online multiplayer, up to 4K, and the TRG launcher
+### Native PS4-to-PC port for Windows and experimental Linux/Steam Deck, with up to 240 FPS, Brazilian Portuguese translation, online multiplayer, up to 4K, the TRG Launcher, and an experimental Intel integrated graphics compatibility initiative.
 
-[![Latest release](https://img.shields.io/github/v/release/saulob/catherine-full-body-pc?style=for-the-badge&label=release&color=d12a78&labelColor=2b1020&include_prereleases&cacheSeconds=300)](https://github.com/saulob/catherine-full-body-pc/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/saulob/catherine-full-body-pc/total?style=for-the-badge&color=d12a78&labelColor=2b1020&cacheSeconds=300)](https://github.com/saulob/catherine-full-body-pc/releases)
+[![Upstream release](https://img.shields.io/github/v/release/saulob/catherine-full-body-pc?style=for-the-badge&label=upstream%20release&color=d12a78&labelColor=2b1020&include_prereleases&cacheSeconds=300)](https://github.com/saulob/catherine-full-body-pc/releases/latest)
+[![Upstream downloads](https://img.shields.io/github/downloads/saulob/catherine-full-body-pc/total?style=for-the-badge&color=d12a78&labelColor=2b1020&cacheSeconds=300)](https://github.com/saulob/catherine-full-body-pc/releases)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20experimental%20%7C%20Steam%20Deck%20experimental-9c2461?style=for-the-badge&labelColor=2b1020)
 
 <sub>The game's original PS4 x86-64 code runs directly on the PC, with replacement PS4 system libraries and a Vulkan renderer derived from <a href="https://github.com/shadps4-emu/shadPS4">shadPS4</a>. It is not the Switch version and not an emulator. <b>The game itself is not included</b>: bring your own legally obtained, decrypted Catherine: Full Body PS4 package of a supported build.</sub>
@@ -14,7 +14,32 @@
 
 <img width="1370" height="768" alt="2026-12-08_21-13" src="https://github.com/user-attachments/assets/3b5e3568-3d7d-4384-ac40-e046b15dd1b0" />
 
+## About this fork
+
+This is an independent compatibility-focused fork of [saulob/catherine-full-body-pc](https://github.com/saulob/catherine-full-body-pc), maintained at [sicknessTaco/catherine-full-body-pc-igpu](https://github.com/sicknessTaco/catherine-full-body-pc-igpu). Its goal is to improve the original port on low-end PCs and Intel integrated graphics, while preserving the original game behavior and upstream features.
+
+The Intel graphics work is **experimental and in development**. The upstream project currently requires Vulkan 1.3; this fork does not yet establish a lower minimum Vulkan version or guarantee compatibility with legacy Intel GPUs. Local fixes, performance and gameplay results must be verified before being described as released features.
+
+## Intel iGPU compatibility
+
+| Target test system | CPU | Graphics | Compatibility status |
+| --- | --- | --- | --- |
+| FrankenLenovo (Lenovo IdeaPad Slim 3i 15IAN8) | Intel Processor N100 | Intel UHD Graphics | Experimental target; runtime and gameplay validation pending |
+| HDSPi7-4770 | Intel Core i7-4770 | Intel HD Graphics 4600 | Legacy graphics target; compatible renderer/driver path not yet verified |
+
+### Development priorities
+
+- Investigate and resolve graphics initialization and runtime failures on Intel integrated graphics.
+- Improve stability on low-end hardware and systems using shared graphics memory.
+- Investigate compatibility paths for legacy Intel GPUs that cannot satisfy the upstream Vulkan 1.3 requirement.
+- Validate rendering at lower internal resolutions, starting at 480p and 30 FPS, before increasing visual quality or frame rate.
+- Preserve the original port's gameplay timing, save integrity, launcher functionality and multiplayer behavior when applying compatibility changes.
+
+These are development objectives, not a verified list of completed patches. No FPS benchmark or successful playthrough on either target system is claimed here.
+
 ## Features
+
+The following features are inherited from the upstream project; their availability on the experimental Intel graphics paths has not yet been fully validated.
 
 - **Native high refresh rates up to 240 FPS, without frame interpolation**: the game renders new frames at its original
   speed (USA 1.00). See [Native High Refresh Rate](#native-high-refresh-rate)
@@ -42,7 +67,7 @@
 - Windows 10 (1903 or newer) or Windows 11, 64-bit
 - **Or, experimental:** Linux x86-64 with glibc 2.31 or newer, including the Steam Deck (see
   [Linux and Steam Deck](#linux-and-steam-deck))
-- A graphics card and driver with **Vulkan 1.3**
+- A graphics card and driver with **Vulkan 1.3** for the current upstream renderer. Intel iGPU and legacy graphics compatibility are experimental targets of this fork; a reduced graphics API requirement is not yet confirmed.
 - A processor with AVX and LZCNT (Intel Haswell, AMD FX or newer)
 - About 13 GB of free space for the installed game
 - **Your own legally obtained, decrypted Catherine: Full Body PS4 package** of one of these builds:
@@ -52,11 +77,15 @@
 | USA | `CUSA14836` | 1.00 | `715325ea0a2adec640fa65bab0138de01a11b5bb85d552aba0f3d722eeacf96d` | Yes |
 | Europe | `CUSA15036` | 1.00 | `c60bf0f29d5000f385c4cc53c43173c1d80d496e1794bd6b7e2b3f668a328942` | No, 30 FPS |
 | Europe | `CUSA15036` | 1.01 (SDK 5.05 backport) | `77082df94e4ee69650a7d456c41fb26307f1d76927698158c8e8bc01de99bef0` | No, 30 FPS |
-
+| USA | `CUSA13836` | Digital 1.00 | `715325ea0a2adec640fa65bab0138de01a11b5bb85d552aba0f3d722eeacf96d` | Unverified |
 USA 1.00 is the build that has been played. The European builds are supported by their shared code and automated checks,
 and have not been play-tested for this release.
 
+The `CUSA13836` digital entry is a candidate supplied for this fork. Its listed executable hash matches the USA `CUSA14836` 1.00 hash, but its Title ID, installation acceptance and high-FPS behavior have not been independently verified. It should not be considered an officially supported build until those checks pass.
+
 ## Installing
+
+The instructions below refer to the **upstream release**. An upstream download does not include unpublished changes from this iGPU fork. Check the [fork's releases](https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases) for fork-specific packages, or build the fork from source when appropriate.
 
 1. Download **CatherineFullBodyPC-v&lt;version&gt;-windows-x64.zip** from the
    [latest release](https://github.com/saulob/catherine-full-body-pc/releases/latest).
@@ -247,6 +276,10 @@ The easiest way is the launcher's [Bug Report](#bug-report) page. You can also o
 
 ## Known limitations
 
+- **Intel iGPU compatibility is a work in progress.** Gameplay, stability and performance on the Intel N100 and HD Graphics 4600 have not been verified for this fork.
+- **Legacy Intel HD Graphics 4600:** the upstream Vulkan 1.3 requirement remains a compatibility blocker unless a suitable alternative renderer or driver path is implemented and validated.
+- The `CUSA13836` digital candidate is not confirmed as an accepted build.
+
 - **Linux and Steam Deck** are experimental and not yet tested in gameplay
 - **European builds** run at 30 FPS, have a less complete translation and have not been play-tested
 - **Above 60 FPS** more play testing is needed
@@ -296,15 +329,18 @@ See [docs/LINUX.md](docs/LINUX.md) for the build environment.
 | `packaging/`, `patches/` | Icons, packaged READMEs, licenses and the AppImage inputs |
 | `docs/` | Online play, Linux, game patches, runtime, references and release documentation |
 
-## Sponsoring
+## Supporting the upstream project
 
-Catherine: Full Body PC is maintained and developed in my free time. If you enjoy the project or find it useful, consider supporting its continued development.
+The original Catherine: Full Body PC port is maintained by [saulob](https://github.com/saulob). If you enjoy the project, consider supporting the original developer. The sponsor link below belongs to the upstream maintainer, not this fork.
 
 <p align="center">
 <a href="https://github.com/sponsors/saulob" target="_blank"><img src="https://img.shields.io/badge/GitHub%20Sponsors-Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors"></a>
 </p>
 
 ## Credits
+
+- [saulob](https://github.com/saulob/catherine-full-body-pc) and upstream contributors for the original native PC port, its runtime, renderer integration, localization and project infrastructure.
+- [sicknessTaco](https://github.com/sicknessTaco/catherine-full-body-pc-igpu) for maintaining this experimental Intel iGPU compatibility fork.
 
 - Catherine: Full Body belongs to ATLUS / SEGA. This is an unofficial fan-made PC port. It is not affiliated with or
   endorsed by ATLUS, SEGA or Sony Interactive Entertainment, and it contains no game files
@@ -326,7 +362,7 @@ Catherine: Full Body PC is maintained and developed in my free time. If you enjo
 
 ## AI disclosure
 
-AI tools were used to assist with code analysis, development, debugging and documentation. Changes were directed, tested and reviewed by the maintainer.
+AI tools were used in the upstream project to assist with code analysis, development, debugging and documentation. OpenAI Codex is also being used to assist with this fork’s Intel iGPU compatibility work, code analysis and debugging. Fork-specific changes and hardware results require maintainer review and validation before being represented as tested or released.
 
 ## License
 
