@@ -3,8 +3,11 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <xxhash.h>
 #include "cfb_frame_report.h"
+#include "cfb_skinning.h"
 #include "cfb_toggles.h"
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
 #include "common/debug.h"
@@ -1322,12 +1325,59 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
             destination = target;
             vertices = runtime.GetStagingPool().Request(target.size,
                 VideoCore::MemoryType::DeviceLocal, instance.StorageMinAlignment());
-            // Preserve the tail if the count is smaller than the descriptor.
-            const vk::BufferCopy init{
-                .srcOffset = target.offset, .dstOffset = vertices.offset, .size = target.size,
-            };
-            runtime.CopyBuffer(target.buffer, vertices.buffer, std::span{&init, 1});
-            runtime.FlushBarriers();
+            // Use the exact immutable snapshot seen by the compute shader.
+            // Never re-read guest memory or a GPU-written arena here.
+            const auto& input = buffer_infos.front();
+            const auto& first = bound_buffers.front();
+            const auto input_offset = input.offset + push_data.buf_offsets[0];
+            const u8* snapshot = nullptr;
+            if (!cs.buffers[0].IsSpecial() && !cs.buffers[0].is_written &&
+                input.range >= push_data.buf_offsets[0] + sizeof(u32)) {
+                if (constant_ring && input.buffer == constant_ring->Handle()) {
+                    snapshot = constant_ring->Data(input_offset);
+                } else if (CfbToggle::Disabled(CfbToggle::DeferredUploads) &&
+                           first.buffer->mem_type == VideoCore::MemoryType::HostUncached &&
+                           input.buffer == first.buffer->Handle() && input_offset == first.offset &&
+                           first.size >= sizeof(u32) && input_offset <= first.buffer->mapped_data.size() &&
+                           first.buffer->mapped_data.size() - input_offset >= sizeof(u32)) {
+                    snapshot = first.buffer->mapped_data.data() + input_offset;
+                }
+            }
+            u32 count{};
+            if (snapshot) std::memcpy(&count, snapshot, sizeof(count));
+            static const bool keep_prefill = [] {
+                const char* value = std::getenv("CFB_SKIN_PREFILL");
+                const char* compat = std::getenv("CFB_INTEL_COMPAT");
+                return (value && value[0] == '1') || (compat && compat[0] == '2');
+            }();
+            const bool overwritten = !keep_prefill && !EmulatorSettings.IsPatchShaders() &&
+                CfbSkinning::FullOverwrite(count, target.size, cs_program.dim_x, cs_program.dim_y,
+                    cs_program.dim_z, cs_program.num_thread_x.full, cs_program.num_thread_y.full,
+                    cs_program.num_thread_z.full);
+            if (!overwritten) {
+                // Preserve all bytes for partial, unknown or patched dispatches.
+                const vk::BufferCopy init{
+                    .srcOffset = target.offset, .dstOffset = vertices.offset, .size = target.size,
+                };
+                runtime.CopyBuffer(target.buffer, vertices.buffer, std::span{&init, 1});
+                runtime.FlushBarriers();
+            } else if (runtime.IsBufferAccessed(vertices.buffer, vertices.offset, target.size, true)) {
+                runtime.FlushBarriers();
+            }
+            static const bool report = std::getenv("CFB_LATENCY_CSV") != nullptr;
+            if (report) {
+                static thread_local u64 calls{}, skipped{}, bytes{};
+                skipped += overwritten;
+                if (overwritten) bytes += target.size;
+                if ((++calls & 4095u) == 1)
+                    std::printf("Skinning: %llu/%llu prefills avoided (%llu bytes), "
+                                "last %u vertices, %u bytes, %ux%ux%u threads\n",
+                                static_cast<unsigned long long>(skipped),
+                                static_cast<unsigned long long>(calls),
+                                static_cast<unsigned long long>(bytes), count, target.size,
+                                u32(cs_program.num_thread_x.full), u32(cs_program.num_thread_y.full),
+                                u32(cs_program.num_thread_z.full));
+            }
             descriptor = vk::DescriptorBufferInfo{
                 .buffer = vertices.buffer->Handle(), .offset = vertices.offset, .range = target.size,
             };

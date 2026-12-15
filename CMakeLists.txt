@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(catherine_full_body_pc LANGUAGES C CXX)
-set(CFB_PORT_VERSION "0.1.1")
+set(CFB_PORT_VERSION "0.1.1-igpu.3")
 
 if (NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "Build with Clang: MSYS2 CLANG64 (tools\\build.ps1) on Windows, tools/build.sh on Linux.")
@@ -377,6 +377,10 @@ add_executable(cfb-gameplay-probe-tests EXCLUDE_FROM_ALL tests/gameplay_probe_te
 set_target_properties(cfb-gameplay-probe-tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_include_directories(cfb-gameplay-probe-tests PRIVATE src launcher)
 target_compile_definitions(cfb-gameplay-probe-tests PRIVATE CFB_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+if(WIN32)
+    # This target compiles crypto_win.cpp directly, outside the launcher's directory.
+    target_compile_definitions(cfb-gameplay-probe-tests PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000007)
+endif()
 target_compile_options(cfb-gameplay-probe-tests PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(cfb-gameplay-probe-tests PRIVATE cfb_game_patches ${CFB_CRYPTO_LIBS} $<$<NOT:$<BOOL:${WIN32}>>:Threads::Threads>)
 

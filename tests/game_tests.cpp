@@ -518,12 +518,39 @@ void TestNoUnsupportedOptions() {
     }
 }
 
+void TestIntegratedGraphicsPreset() {
+    const auto dir = TempDir("integrated-graphics");
+    const auto file = dir / "cfb.ini";
+    LauncherSettings settings(file);
+    settings.Set(kDisplayModeKey, "borderless");
+    settings.Set(kFrameRateKey, "60");
+    settings.Set(kEnableDlcContentKey, "1");
+    settings.Set(kTextLanguageKey, "pt-BR");
+    settings.Set(kVSyncKey, "0");
+    settings.Set(kControllerPromptsKey, "xbox");
+    settings.Set(cfb_key_actions[CFB_KEY_CROSS].ini_key, "Q");
+    for (auto key : {kAntiAliasingKey, kUpscaleKey, kSharpenKey}) settings.Set(key, "1");
+    CHECK(settings.Save());
+    ApplyIntegratedGraphicsPreset(settings);
+    CHECK(LauncherSettings(file).Get(kFrameRateKey) == "60");
+    CHECK(settings.Get(kDisplayModeKey) == "windowed" && settings.Get(kFrameRateKey) == "30");
+    CHECK(settings.Get(kWindowWidthKey) == "960" && settings.Get(kWindowHeightKey) == "540");
+    CHECK(settings.Get(kRenderResolutionKey) == "540p" && settings.Save());
+    LauncherSettings saved(file);
+    for (auto key : {kAntiAliasingKey, kUpscaleKey, kSharpenKey}) CHECK(saved.Get(key) == "0");
+    CHECK(saved.Get(kRenderResolutionKey) == "540p" && saved.Get(kEnableDlcContentKey) == "1");
+    CHECK(saved.Get(kTextLanguageKey) == "pt-BR" && saved.Get(kVSyncKey) == "0");
+    CHECK(saved.Get(kControllerPromptsKey) == "xbox" && saved.Get(cfb_key_actions[CFB_KEY_CROSS].ini_key) == "Q");
+    saved.Set(kRenderResolutionKey, "720p");
+    CHECK(saved.Save() && LauncherSettings(file).Get(kRenderResolutionKey) == "720p");
+}
+
 void TestOptionsAndInstall() {
-    CHECK(std::size(kWindowSizes) == 5);
+    CHECK(std::size(kWindowSizes) == 6);
     for (const WindowSize size : kWindowSizes) {
         CHECK(size.width * 9 == size.height * 16);
     }
-    CHECK(kWindowSizes[2] == kGamePictureSize);
+    CHECK(kWindowSizes[0] == kIntegratedWindow && kWindowSizes[3] == kGamePictureSize);
     CHECK(WindowSizeLabel(kGamePictureSize).find("the game's own size") != std::string::npos);
     CHECK(std::size(kPageOrder) == 9);
     CHECK(std::string(PageName(PageId::kPlay)) == "Play");
@@ -1122,6 +1149,7 @@ int main() {
     TestGraphicsCard();
     TestKeys();
     TestOptionsAndInstall();
+    TestIntegratedGraphicsPreset();
     TestHash();
     TestDetailedLogging();
     TestLogsDirectory();

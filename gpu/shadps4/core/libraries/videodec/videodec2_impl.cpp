@@ -1,16 +1,20 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <atomic>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <cstdio>
+#ifdef _WIN32
+#include <libavutil/hwcontext_d3d11va.h>
+#endif
 
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "cfb_video_observer.h"
+#include "cfb_latency.h"
 #include "common/logging/log.h"
 #include "video_utils.h"
 #include "videodec2_impl.h"
@@ -18,6 +22,7 @@
 
 extern "C" {
 #include <libavutil/hwcontext.h>
+#include <libavutil/pixdesc.h>
 }
 
 namespace {
@@ -45,6 +50,21 @@ struct VideoDevice {
     VideoDevice() {
         if (av_hwdevice_ctx_create(&ref, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0) < 0) {
             std::fprintf(stderr, "Movie: D3D11VA unavailable, using CPU decoding\n");
+        } else {
+            const auto* hw = reinterpret_cast<const AVHWDeviceContext*>(ref->data);
+            auto* d3d = static_cast<AVD3D11VADeviceContext*>(hw->hwctx);
+            IDXGIDevice* device{};
+            IDXGIAdapter* adapter{};
+            DXGI_ADAPTER_DESC desc{};
+            if (SUCCEEDED(d3d->device->QueryInterface(IID_PPV_ARGS(&device)))) {
+                if (SUCCEEDED(device->GetAdapter(&adapter))) {
+                    adapter->GetDesc(&desc);
+                    adapter->Release();
+                }
+                device->Release();
+            }
+            std::fprintf(stderr, "Movie: D3D11VA video device initialized (%04x:%04x %ls)\n",
+                         desc.VendorId, desc.DeviceId, desc.Description);
         }
     }
     ~VideoDevice() { av_buffer_unref(&ref); }
@@ -52,7 +72,7 @@ struct VideoDevice {
 
 AVBufferRef* MovieDevice(const AVCodec* codec) {
     const char* choice = std::getenv("CFB_VIDEO_DECODER");
-    if (choice && std::strcmp(choice, "cpu") == 0) return nullptr;
+    if (choice && (!std::strcmp(choice, "cpu") || !std::strcmp(choice, "slice"))) return nullptr;
     for (int i = 0; const auto* config = avcodec_get_hw_config(codec, i); ++i) {
         if (config->pix_fmt == AV_PIX_FMT_D3D11 &&
             (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX)) {
@@ -63,6 +83,21 @@ AVBufferRef* MovieDevice(const AVCodec* codec) {
     return nullptr; // Also works with the original software-only FFmpeg libraries.
 }
 #endif
+
+// Only rewind to an access unit that carries its own parameter sets.
+bool HasSequenceHeader(const AVPacket& p, bool avc) {
+    const int end = std::min(p.size, 1024);
+    bool vps = avc, sps = false, pps = false;
+    for (int i = 3; i < end; ++i) {
+        if (p.data[i - 3] || p.data[i - 2] || p.data[i - 1] != 1) continue;
+        const int type = avc ? (p.data[i] & 31) : ((p.data[i] >> 1) & 63);
+        vps |= type == 32;
+        sps |= type == (avc ? 7 : 33);
+        pps |= type == (avc ? 8 : 34);
+        if (vps && sps && pps) return true;
+    }
+    return false;
+}
 
 struct OutputGeometry {
     u32 width;
@@ -173,13 +208,28 @@ VdecDecoder::VdecDecoder(const OrbisVideodec2DecoderConfigInfo& config_info,
     // FFmpeg's default format chooser falls back to software if this stream
     // cannot use the device. Keep the original one-packet latency contract.
     context->hw_device_ctx = MovieDevice(codec);
+    const char* mode = std::getenv("CFB_VIDEO_DECODER");
+    if (mode && !std::strcmp(mode, "slice")) {
+        context->thread_type = FF_THREAD_SLICE;
+        context->thread_count = 2;
+    }
 #endif
 
-    const int res = avcodec_open2(context.get(), codec, nullptr);
+    int res = avcodec_open2(context.get(), codec, nullptr);
+    if (res < 0 && context->hw_device_ctx) {
+        std::fprintf(stderr, "Movie: hardware open failed (%d), retrying on CPU\n", res);
+        context.reset(avcodec_alloc_context3(codec));
+        if (!context) return;
+        context->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
+        res = avcodec_open2(context.get(), codec, nullptr);
+    }
     if (res < 0) {
         LOG_ERROR(Lib_Vdec2, "Could not open codec: {}", res);
         return;
     }
+    std::fprintf(stderr, "Movie: codec %s, decoder %s, device %s, threads %d\n",
+                 avcodec_get_name(codec_id), codec->name,
+                 context->hw_device_ctx ? "D3D11VA" : "CPU", context->thread_count);
     m_codec_context = std::move(context);
 }
 
@@ -189,19 +239,88 @@ VdecDecoder::~VdecDecoder() {
     }
 }
 
-void VdecDecoder::DrainFrames() {
+bool VdecDecoder::DrainFrames() {
     while (true) {
-        AVFramePtr frame{av_frame_alloc(), &ReleaseAVFrame};
-        if (!frame) {
-            break;
+        if (!m_receive) m_receive.reset(av_frame_alloc());
+        if (!m_receive) return false;
+        const int ret = avcodec_receive_frame(m_codec_context.get(), m_receive.get());
+        if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) return true;
+        if (ret < 0) {
+            LOG_ERROR(Lib_Vdec2, "Error receiving movie frame: {}", ret);
+            return false;
         }
-        int ret = avcodec_receive_frame(m_codec_context.get(), frame.get());
-        if (ret == 0) {
-            m_frame_queue.push(std::move(frame));
-        } else {
-            break;
+        m_frame_queue.push(std::move(m_receive));
+        if (m_spare_frame) m_receive = std::move(m_spare_frame);
+    }
+}
+
+void VdecDecoder::RetirePackets(size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        auto& packet = m_history.front();
+        m_history_bytes -= packet->size;
+        // Keep just the wrapper. No reference to the bitstream survives.
+        av_packet_unref(packet.get());
+        m_spares.push_back(std::move(packet));
+        m_history.pop_front();
+    }
+}
+
+void VdecDecoder::Remember(AVPacketPtr packet) {
+    constexpr size_t max_bytes = 16 * 1024 * 1024;
+    if (m_history.size() >= 240 || size_t(packet->size) > max_bytes - m_history_bytes) {
+        if (m_history_valid)
+            std::fprintf(stderr, "Movie: replay limit reached, waiting for a new keyframe\n");
+        RetirePackets(m_history.size());
+        m_history_valid = false;
+        m_delivered = 0;
+        m_preceding = 0;
+    }
+    if (!m_history_valid && m_history.empty()) {
+        // A new candidate starts at a parameter set. Delayed frames from the
+        // previous GOP still have to be delivered before verifying the key.
+        if (size_t(packet->size) > max_bytes || m_inputs < m_outputs ||
+            !HasSequenceHeader(*packet, m_codec_context->codec_id == AV_CODEC_ID_H264)) {
+            av_packet_unref(packet.get());
+            m_spares.push_back(std::move(packet));
+            return;
+        }
+        m_preceding = m_inputs - m_outputs;
+    }
+    m_history_bytes += packet->size;
+    m_history.push_back(std::move(packet));
+}
+
+bool VdecDecoder::RecoverOnCpu(bool flushing) {
+    if (!m_codec_context->hw_device_ctx || !m_history_valid || m_history.empty()) return false;
+    const AVCodec* codec = m_codec_context->codec;
+    AVCodecContextPtr cpu{avcodec_alloc_context3(codec), &ReleaseAVCodecContext};
+    if (!cpu) return false;
+    cpu->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
+    if (avcodec_open2(cpu.get(), codec, nullptr) < 0) return false;
+    std::fprintf(stderr, "Movie: D3D11VA failed, switching to CPU. Replaying %zu packets, "
+                 "%zu pictures already delivered\n", m_history.size(), m_delivered);
+    m_frame_queue = {};
+    m_codec_context = std::move(cpu);
+    size_t skip = m_delivered;
+    // Reconstruct prediction state without issuing duplicate subtitle callbacks.
+    for (const auto& packet : m_history) {
+        if (avcodec_send_packet(m_codec_context.get(), packet.get()) < 0 || !DrainFrames())
+            return false;
+        while (skip && !m_frame_queue.empty()) {
+            m_frame_queue.pop();
+            --skip;
         }
     }
+    if (flushing) {
+        if (avcodec_send_packet(m_codec_context.get(), nullptr) < 0 || !DrainFrames()) return false;
+        while (skip && !m_frame_queue.empty()) {
+            m_frame_queue.pop();
+            --skip;
+        }
+    }
+    m_history.clear();
+    m_history_bytes = m_delivered = 0;
+    return skip == 0;
 }
 
 s32 VdecDecoder::Decode(const OrbisVideodec2InputData& input_data,
@@ -215,14 +334,21 @@ s32 VdecDecoder::Decode(const OrbisVideodec2InputData& input_data,
         LOG_ERROR(Lib_Vdec2, "Invalid access unit data pointer");
         return ORBIS_VIDEODEC2_ERROR_ACCESS_UNIT_POINTER;
     }
-    if (input_data.au_size == 0) {
+    if (input_data.au_size == 0 || input_data.au_size > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) {
         LOG_ERROR(Lib_Vdec2, "Invalid access unit size");
         return ORBIS_VIDEODEC2_ERROR_ACCESS_UNIT_SIZE;
     }
 
     static const bool stats = std::getenv("CFB_VIDEO_STATS") != nullptr;
+    CfbLatency::Sample trace;
     const u64 started = stats ? MovieTimeUs() : 0;
-    AVPacketPtr packet{av_packet_alloc(), &ReleaseAVPacket};
+    AVPacketPtr packet{nullptr, &ReleaseAVPacket};
+    if (m_spares.empty()) {
+        packet.reset(av_packet_alloc());
+    } else {
+        packet = std::move(m_spares.back());
+        m_spares.pop_back();
+    }
     if (!packet) {
         LOG_ERROR(Lib_Vdec2, "Failed to allocate packet");
         return ORBIS_VIDEODEC2_ERROR_API_FAIL;
@@ -234,37 +360,42 @@ s32 VdecDecoder::Decode(const OrbisVideodec2InputData& input_data,
     packet->dts = input_data.dts_data;
     packet->opaque = reinterpret_cast<void*>(input_data.attached_data);
 
+    const bool hw = m_codec_context->hw_device_ctx != nullptr;
+    // Make the packet ref-counted once, as send_packet otherwise copies the
+    // unpadded guest input internally. Never retain guest memory.
+    if (hw && av_packet_make_refcounted(packet.get()) < 0) return ORBIS_VIDEODEC2_ERROR_API_FAIL;
+    const auto input = trace.Mark();
     int ret = avcodec_send_packet(m_codec_context.get(), packet.get());
     if (ret == AVERROR_EOF) {
         // Attempt to flush buffers and try again.
         avcodec_flush_buffers(m_codec_context.get());
+        m_history.clear();
+        m_preceding = 0;
+        m_history_bytes = m_delivered = 0;
+        m_history_valid = true;
         ret = avcodec_send_packet(m_codec_context.get(), packet.get());
     }
     if (ret == AVERROR(EAGAIN)) {
-        DrainFrames();
-        ret = avcodec_send_packet(m_codec_context.get(), packet.get());
+        if (DrainFrames()) ret = avcodec_send_packet(m_codec_context.get(), packet.get());
     }
-    if (ret < 0) {
-        LOG_ERROR(Lib_Vdec2, "Error sending packet to decoder: {}", ret);
-        return ORBIS_VIDEODEC2_ERROR_API_FAIL;
+    const auto sent = trace.Mark();
+    if (hw) {
+        Remember(std::move(packet));
+    } else {
+        av_packet_unref(packet.get());
+        m_spares.push_back(std::move(packet));
     }
-
-    packet.reset();
-
-    DrainFrames();
-
-    if (m_frame_queue.empty()) {
-        return ORBIS_OK;
+    if (ret < 0 || !DrainFrames()) {
+        if (!RecoverOnCpu(false)) {
+            LOG_ERROR(Lib_Vdec2, "Movie decode failed, send status {}", ret);
+            return ORBIS_VIDEODEC2_ERROR_API_FAIL;
+        }
     }
-
-    AVFramePtr frame = std::move(m_frame_queue.front());
-    m_frame_queue.pop();
-
-    if (frame->flags & AV_FRAME_FLAG_INTERLACED) {
-        LOG_ERROR(Lib_Vdec2, "Interlaced video output is not supported.");
-    }
-    const auto result = WriteOutput(std::move(frame), frame_buffer, output_info);
-    if (stats && result == ORBIS_OK) {
+    ++m_inputs;
+    const auto drained = trace.Mark();
+    const auto result = Deliver(frame_buffer, output_info, false);
+    trace.Finish(output_info.is_valid ? "decode" : "buffer", m_inputs, input, sent, drained);
+    if (stats && result == ORBIS_OK && output_info.is_valid) {
         const u64 now = MovieTimeUs();
         const u64 cost = now - started;
         const u64 gap = m_stats.previous_us ? now - m_stats.previous_us : 0;
@@ -293,17 +424,66 @@ s32 VdecDecoder::Flush(OrbisVideodec2FrameBuffer& frame_buffer,
     output_info.picture_count = 0;
 
     if (m_frame_queue.empty()) {
-        avcodec_send_packet(m_codec_context.get(), nullptr);
-        DrainFrames();
+        const int ret = avcodec_send_packet(m_codec_context.get(), nullptr);
+        if (((ret < 0 && ret != AVERROR_EOF) || !DrainFrames()) && !RecoverOnCpu(true))
+            return ORBIS_VIDEODEC2_ERROR_API_FAIL;
     }
+    return Deliver(frame_buffer, output_info, true);
+}
 
+s32 VdecDecoder::Deliver(OrbisVideodec2FrameBuffer& frame_buffer,
+                         OrbisVideodec2OutputInfo& output_info, bool flushing) {
     if (m_frame_queue.empty()) {
+        if (flushing && m_inputs && std::getenv("CFB_VIDEO_STATS")) {
+            std::fprintf(stderr, "Movie: drain complete, %llu packets, %llu pictures, "
+                         "%llu hardware transfers, %llu unmatched packets\n",
+                         static_cast<unsigned long long>(m_inputs),
+                         static_cast<unsigned long long>(m_outputs),
+                         static_cast<unsigned long long>(m_transfers),
+                         static_cast<unsigned long long>(m_inputs > m_outputs ? m_inputs - m_outputs : 0));
+            m_inputs = m_outputs = m_transfers = 0;
+        }
         return ORBIS_OK;
     }
 
     AVFramePtr frame = std::move(m_frame_queue.front());
     m_frame_queue.pop();
-    return WriteOutput(std::move(frame), frame_buffer, output_info);
+    if (frame->flags & AV_FRAME_FLAG_INTERLACED)
+        LOG_ERROR(Lib_Vdec2, "Interlaced video output is not supported.");
+    const bool key = (frame->flags & AV_FRAME_FLAG_KEY) != 0;
+    const bool gpu = frame->format == AV_PIX_FMT_D3D11;
+    // Validate the candidate before the transfer: the first readback after
+    // resynchronization can itself fail and require replaying this keyframe.
+    if (!m_history_valid && !m_history.empty() && !m_preceding) {
+        if (key && frame->pts == m_history.front()->pts) {
+            m_history_valid = true;
+            std::fprintf(stderr, "Movie: keyframe replay available again\n");
+        } else {
+            RetirePackets(m_history.size());
+        }
+    }
+    const auto result = WriteOutput(frame, frame_buffer, output_info);
+    av_frame_unref(frame.get());
+    if (!m_spare_frame) m_spare_frame = std::move(frame);
+    if (gpu && result == ORBIS_VIDEODEC2_ERROR_API_FAIL && RecoverOnCpu(flushing))
+        return Deliver(frame_buffer, output_info, flushing);
+    if (result == ORBIS_OK) {
+        ++m_outputs;
+        m_transfers += gpu;
+    }
+    if (result == ORBIS_OK && m_codec_context->hw_device_ctx) {
+        if (!m_history_valid) {
+            if (m_preceding) --m_preceding;
+            return result;
+        }
+        if (key && m_delivered < m_history.size() &&
+            HasSequenceHeader(*m_history[m_delivered], m_codec_context->codec_id == AV_CODEC_ID_H264)) {
+            RetirePackets(m_delivered);
+            m_delivered = 0;
+        }
+        ++m_delivered;
+    }
+    return result;
 }
 
 s32 VdecDecoder::Reset() {
@@ -312,13 +492,22 @@ s32 VdecDecoder::Reset() {
     }
     m_frame_queue = {};
     m_stats = {};
+    m_inputs = m_outputs = m_transfers = 0;
+    m_preceding = 0;
+    m_history.clear();
+    m_history_bytes = m_delivered = 0;
+    m_history_valid = true;
     avcodec_flush_buffers(m_codec_context.get());
     return ORBIS_OK;
 }
 
-s32 VdecDecoder::WriteOutput(AVFramePtr frame, OrbisVideodec2FrameBuffer& frame_buffer,
+s32 VdecDecoder::WriteOutput(AVFramePtr& frame, OrbisVideodec2FrameBuffer& frame_buffer,
                              OrbisVideodec2OutputInfo& output_info) {
     const bool hardware = frame->format == AV_PIX_FMT_D3D11;
+    CfbLatency::Sample trace;
+    if (!hardware && m_codec_context->hw_device_ctx && !m_delivered)
+        std::fprintf(stderr, "Movie: software pixel format fallback %s\n",
+                     av_get_pix_fmt_name(static_cast<AVPixelFormat>(frame->format)));
     if (hardware) {
         const auto* pool = frame->hw_frames_ctx
             ? reinterpret_cast<const AVHWFramesContext*>(frame->hw_frames_ctx->data) : nullptr;
@@ -359,6 +548,7 @@ s32 VdecDecoder::WriteOutput(AVFramePtr frame, OrbisVideodec2FrameBuffer& frame_
                   frame->height, geometry.size + info_size, frame_buffer.frame_buffer_size);
         return ORBIS_VIDEODEC2_ERROR_FRAME_BUFFER_SIZE;
     }
+    const auto prepared = trace.Mark();
     if (direct_download) {
         if (!DownloadNV12(pixels, geometry, *frame)) {
             LOG_ERROR(Lib_Vdec2, "D3D11VA readback failed");
@@ -367,6 +557,7 @@ s32 VdecDecoder::WriteOutput(AVFramePtr frame, OrbisVideodec2FrameBuffer& frame_
     } else if (!Videodec::CopyNV12Data(pixels, geometry.size, *frame)) {
         return ORBIS_VIDEODEC2_ERROR_FRAME_BUFFER_SIZE;
     }
+    const auto copied = trace.Mark();
     frame_buffer.is_accepted = true;
     if (const CfbVideoFrameObserver observer = g_frame_observer.load(std::memory_order_acquire)) {
         u8* const luma = static_cast<u8*>(frame_buffer.frame_buffer);
@@ -374,13 +565,16 @@ s32 VdecDecoder::WriteOutput(AVFramePtr frame, OrbisVideodec2FrameBuffer& frame_
                  u32(frame->height), frame->pts);
     }
 
+    const auto observed = trace.Mark();
     // A movie's decoded size, when it changes.
     static std::atomic<u32> logged_size{0};
-    const u32 decoded_size = u32(frame->width) << 16 | u32(frame->height & 0xffff);
+    const u32 decoded_size = u32(frame->width) << 16 | u32(frame->height & 0xffff) |
+                             (hardware ? 0x80000000u : 0u);
     if (logged_size.exchange(decoded_size) != decoded_size) {
         std::fprintf(stderr, "Movie: decoded %dx%d via %s, drawn by the game in its 1920x1080 UI canvas\n",
                      frame->width, frame->height,
-                     direct_download ? "D3D11VA NV12" : hardware ? "D3D11VA converted" : "CPU");
+                     direct_download ? "D3D11VA NV12" : hardware ? "D3D11VA converted" :
+                     frame->format == AV_PIX_FMT_YUV420P ? "CPU YUV420P" : "CPU NV12");
     }
 
     output_info.is_valid = true;
@@ -408,6 +602,7 @@ s32 VdecDecoder::WriteOutput(AVFramePtr frame, OrbisVideodec2FrameBuffer& frame_
                             *frame, geometry);
     }
 
+    trace.Finish(hardware ? "d3d11" : "cpu", m_outputs + 1, prepared, copied, observed);
     return ORBIS_OK;
 }
 

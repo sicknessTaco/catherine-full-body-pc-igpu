@@ -18,8 +18,13 @@ struct WindowSize {
 };
 
 // In pixels, 16:9. The game's own picture is 1920 x 1080.
-inline constexpr WindowSize kWindowSizes[] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+inline constexpr WindowSize kIntegratedWindow{960, 540};
+inline constexpr WindowSize kWindowSizes[] = {kIntegratedWindow, {1280, 720}, {1600, 900}, {1920, 1080},
+                                               {2560, 1440}, {3840, 2160}};
 inline constexpr WindowSize kGamePictureSize{1920, 1080};
+
+// One explicit edit. No persistent mode overrides later choices or other pages.
+void ApplyIntegratedGraphicsPreset(trg::SettingsStore& settings);
 
 enum class PageId { kPlay, kDisplay, kGraphics, kGameplay, kOnline, kControls, kTrophies, kBugReport, kAbout };
 

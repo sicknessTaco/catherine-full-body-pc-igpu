@@ -3,7 +3,9 @@
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_keyboard.h>
 
+#include "cfb_frame_rate.h"
 #include "localization/ui_text.h"
+#include "settings.h"
 
 namespace cfb {
 namespace {
@@ -15,6 +17,17 @@ std::string Dimensions(int width, int height) {
 }
 
 } // namespace
+
+void ApplyIntegratedGraphicsPreset(trg::SettingsStore& settings) {
+    settings.Set(kDisplayModeKey, "windowed");
+    settings.SetInt(kWindowWidthKey, kIntegratedWindow.width);
+    settings.SetInt(kWindowHeightKey, kIntegratedWindow.height);
+    settings.Set(kRenderResolutionKey, "540p");
+    settings.Set(kFrameRateKey, frame_rate::kDefault.id);
+    settings.Set(kAntiAliasingKey, "0");
+    settings.Set(kUpscaleKey, "0");
+    settings.Set(kSharpenKey, "0");
+}
 
 const char* PageName(PageId page) {
     switch (page) {

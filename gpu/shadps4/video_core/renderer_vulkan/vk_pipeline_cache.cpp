@@ -391,8 +391,9 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
     ASSERT_MSG(cache_result == vk::Result::eSuccess, "Failed to create pipeline cache: {}",
                vk::to_string(cache_result));
     pipeline_cache = std::move(cache);
-    // cfb: the compiler threads build pipelines off the GPU thread only where AsyncCompilation() allows.
-    {
+    // No background work may be issued when correctness requires synchronous
+    // compilation. Avoid allocating idle worker pools and per-worker caches.
+    if (AsyncCompilation()) {
         const auto count = std::clamp(CfbThreads::Available() / 2, 1u, 6u);
         const auto capture_count = std::min(2u, std::max(1u, CfbThreads::Available() / 4));
         for (unsigned i = 0; i < count; ++i) {

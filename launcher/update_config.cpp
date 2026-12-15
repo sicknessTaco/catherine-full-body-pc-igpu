@@ -13,8 +13,8 @@
 namespace cfb {
 namespace {
 
-constexpr const char* kReleasesUrl = "https://api.github.com/repos/saulob/catherine-full-body-pc/releases/latest";
-constexpr const char* kDownloadUrlPrefix = "https://github.com/saulob/catherine-full-body-pc/releases/download/";
+constexpr const char* kReleasesUrl = "https://api.github.com/repos/sicknessTaco/catherine-full-body-pc-igpu/releases/latest";
+constexpr const char* kDownloadUrlPrefix = "https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases/download/";
 #if defined(_WIN32)
 constexpr const char* kReleaseExecutable = "catherine_full_body.exe";
 #endif

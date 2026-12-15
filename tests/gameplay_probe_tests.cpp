@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include "support/test_boot_image.h"
 #include <fstream>
 #include <memory>
 #include <span>
@@ -118,7 +119,7 @@ void TestNativeRender(std::span<uint8_t> image);
 bool Has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
 
 std::vector<uint8_t> RealImage() {
-    const auto path = std::filesystem::path(CFB_SOURCE_DIR) / "build" / "image" / kBuild / "boot.bin";
+    const auto path = TestBootImage(kBuild);
     std::ifstream in(path, std::ios::binary);
     if (!in) return {};
     char magic[8]{};

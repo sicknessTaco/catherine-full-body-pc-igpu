@@ -330,11 +330,11 @@ bool Apply(std::vector<uint8_t>& image, const CfbPatchSet& set, std::string* why
 }
 
 void TestPresets() {
-    CHECK(CFB_RESOLUTION_COUNT == 6);
+    CHECK(CFB_RESOLUTION_COUNT == 7);
     const struct {
         const char* key;
         int width, height;
-    } expected[] = {{"native", 1920, 1080}, {"480p", 854, 480},    {"720p", 1280, 720},
+    } expected[] = {{"native", 1920, 1080}, {"480p", 854, 480}, {"540p", 960, 540}, {"720p", 1280, 720},
                     {"1440p", 2560, 1440},  {"1800p", 3200, 1800}, {"4K", 3840, 2160}};
     for (int i = 0; i < CFB_RESOLUTION_COUNT; ++i) {
         CHECK(std::string(cfb_resolutions[i].key) == expected[i].key && cfb_resolutions[i].width == expected[i].width &&
@@ -378,7 +378,7 @@ void TestResolutionPlans() {
     const std::vector<uint8_t> original = SupportedImage();
     CfbPatchSet set;
     CHECK(Plan(original, "native", set) && set.count == 0);
-    for (const char* key : {"480p", "720p", "1440p", "1800p", "4K"}) {
+    for (const char* key : {"480p", "540p", "720p", "1440p", "1800p", "4K"}) {
         std::vector<uint8_t> image = original;
         const CfbResolution& r = Resolution(key);
         CHECK(Plan(image, key, set) && set.count == (r.width * r.height > 1920 * 1080 ? 10u : 9u));
@@ -721,6 +721,22 @@ void TestPatchSets() {
     const uint8_t bytes[] = {0x00, 0x10, 0x99, 0x30, 0x10, 0x20, 0x30};
     uint64_t first = 0;
     CHECK(cfb_pattern_count(bytes, sizeof(bytes), pattern, 3, 8, &first) == 2 && first == 1);
+    // Differential coverage at vector boundaries, including overlaps, truncation,
+    // unaligned input and a trailing wildcard. The first offset is untouched on a miss.
+    uint8_t data[134]{};
+    for (unsigned i = 0; i < sizeof(data); ++i) data[i] = (i % 5 == 0) ? 0xff : 0x80;
+    const short masks[][4] = {{128, CFB_ANY, 128, CFB_ANY}, {255, CFB_ANY, CFB_ANY, CFB_ANY},
+                              {128, 128, 128, 128}, {128, 255, CFB_ANY, 128}};
+    for (const auto& m : masks) for (unsigned size = 0; size <= 133; ++size) {
+        for (unsigned cap : {0u, 1u, 2u, 150u}) {
+            unsigned expected = 0;
+            uint64_t offset = UINT64_MAX, actual = UINT64_MAX;
+            for (unsigned i = 0; i + 4 <= size && expected < cap; ++i) {
+                if (cfb_pattern_at(data + 1, size, i, m, 4) && !expected++) offset = i;
+            }
+            CHECK(cfb_pattern_count(data + 1, size, m, 4, cap, &actual) == expected && actual == offset);
+        }
+    }
     CHECK(cfb_pattern_at(bytes, sizeof(bytes), 4, pattern, 3) && !cfb_pattern_at(bytes, sizeof(bytes), 5, pattern, 3));
     CHECK(cfb_rel32_target(bytes, sizeof(bytes), 5, 5) == UINT64_MAX);
 }
@@ -899,7 +915,7 @@ void TestSettings(const fs::path& base) {
         CHECK(settings.Get(kRenderResolutionKey) == "4K" && settings.GetBool(kSkipIntroKey, false) &&
               !settings.GetBool(kTrophyNotificationsKey, true));
     }
-    CHECK(cfb_render_resolution(path.c_str()) == 5 && cfb_skip_intro(path.c_str()) == 1);
+    CHECK(cfb_render_resolution(path.c_str()) == cfb_resolution_find("4K") && cfb_skip_intro(path.c_str()) == 1);
     std::ofstream(file, std::ios::app) << "render_resolution = 8K\nskip_intro = perhaps\n";
     CHECK(cfb_render_resolution(path.c_str()) == 0 && cfb_skip_intro(path.c_str()) == 0);
     {

@@ -12,6 +12,7 @@
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -222,9 +223,18 @@ void Load(const std::string& path) {
     }
     if (!Read(path, v)) {
         std::printf("Settings: %s not found, using the defaults\n", path.c_str());
-        return;
+    } else {
+        std::printf("Settings: %s\n", path.c_str());
     }
-    std::printf("Settings: %s\n", path.c_str());
+    // Session-only presentation override. The internal render resolution
+    // and the user's saved display mode remain independent of window size.
+    const char* window = std::getenv("CFB_WINDOW_720P");
+    if (window && std::string_view{window} == "1") {
+        v.display_mode = CfbGraphics::Windowed;
+        v.requested_width = 1280;
+        v.requested_height = 720;
+        std::printf("Settings: requesting a 1280x720 window for this session\n");
+    }
 }
 
 bool SaveDisplayMode() {

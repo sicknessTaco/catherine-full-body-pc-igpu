@@ -302,7 +302,7 @@ bool InitializePipelineBinaryCache(vk::Device device, bool supported,
                                    vk::PipelineBinaryKeyKHR& global_key) {
     global_key = {};
     if (!supported) {
-        LOG_INFO(Render_Vulkan, "Pipeline binary cache unsupported; using normal compilation");
+        std::printf("Pipeline binaries: VK_KHR_pipeline_binary unavailable, using normal pipeline cache\n");
         return false;
     }
     const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;

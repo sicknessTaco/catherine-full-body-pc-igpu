@@ -376,7 +376,28 @@ std::atomic<u64> g_debug_flip_requests{0};
 
 void VideoOutDriver::Flip(const Request& req) {
     CfbOverlay::LogGuestFlip();
-    if (req.index >= 0) CfbFrameReport::Session().Flip(std::chrono::steady_clock::now());
+    if (req.index >= 0) {
+        const auto now = std::chrono::steady_clock::now();
+        CfbFrameReport::Session().Flip(now);
+        // Optional raw timings for percentile/low calculations. This records
+        // real guest flips only. Never truncate a prior benchmark.
+        static std::FILE* const trace = []() -> std::FILE* {
+            const char* name = std::getenv("CFB_FLIP_CSV");
+            if (!name || !*name) return nullptr;
+            auto* out = std::fopen(name, "wx");
+            if (out) std::fputs("elapsed_us,interval_us\n", out);
+            return out;
+        }();
+        if (trace) {
+            static const auto start = now;
+            static auto prev = now;
+            using namespace std::chrono;
+            std::fprintf(trace, "%lld,%lld\n",
+                         static_cast<long long>(duration_cast<microseconds>(now - start).count()),
+                         static_cast<long long>(duration_cast<microseconds>(now - prev).count()));
+            prev = now;
+        }
+    }
     DebugFlipWindow().Note(req.index, req.index >= 0 ? req.port->buffer_slots[req.index].address_left : 0,
                            CfbStats::draws.load(std::memory_order_relaxed));
     // Update HDR status before presenting, then present the frame on the swap thread.

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include "support/test_boot_image.h"
 #include <fstream>
 #include <initializer_list>
 #include <map>
@@ -520,7 +521,7 @@ void TestWiring() {
 
 // The real executable, when the prepared boot image is present: the probe verifies and the 60 FPS plan is one byte.
 void TestRealImage() {
-    const auto path = std::filesystem::path(CFB_SOURCE_DIR) / "build" / "image" / kBuild / "boot.bin";
+    const auto path = TestBootImage(kBuild);
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         std::printf("real image: not present, skipped\n");

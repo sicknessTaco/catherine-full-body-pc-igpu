@@ -15,6 +15,7 @@
 #include "video_core/renderdoc.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
 #include "cfb_frame_report.h"
+#include "cfb_latency.h"
 #include "cfb_native_context.h"
 #include "cfb_overlay.h"
 #include "cfb_threads.h"
@@ -324,6 +325,7 @@ static vk::Format GetFrameViewFormat(const Libraries::VideoOut::PixelFormat form
 
 Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& attribute,
                                VAddr cpu_address, s64 flip_arg, u64 completion_label) {
+    CfbLatency::Sample trace;
     auto desc = VideoCore::TextureCache::ImageDesc{attribute, cpu_address};
     const auto image_id = texture_cache.FindImage(desc);
     texture_cache.UpdateImage(image_id);
@@ -334,6 +336,7 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     fsr_settings.enable = graphics.fsr1;
     fsr_settings.use_rcas = graphics.rcas;
     Frame* frame = GetRenderFrame(image_size);
+    const auto got_frame = trace.Mark();
 
     const auto frame_subresources = vk::ImageSubresourceRange{
         .aspectMask = vk::ImageAspectFlagBits::eColor,
@@ -401,6 +404,7 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     pp_pass.Render(cmdbuf, image_view, image_size, *frame, pp_settings);
 
     // Flush frame creation commands.
+    const auto recorded = trace.Mark();
     frame->producer = draw_scheduler.GetWorkSemaphore();
     frame->unpresented = true;
     frame->ready_tick = draw_scheduler.CurrentTick();
@@ -412,6 +416,7 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     }
     SubmitInfo info{};
     draw_scheduler.Flush(info);
+    const auto flushed = trace.Mark();
 
     // cfb: the GPU command thread runs at most one guest frame ahead of the GPU. Without the bound it
     // ran ahead and then blocked wherever a resource ran out, so flips (and the game's frame timing)
@@ -420,6 +425,7 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         draw_scheduler.Wait(previous_frame_tick);
     }
     previous_frame_tick = frame->ready_tick;
+    trace.Finish("prepare", frame->ready_tick, got_frame, recorded, flushed);
     return frame;
 }
 
@@ -557,6 +563,7 @@ void Presenter::PresentLoadingFrame() {
 }
 
 void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame) {
+    CfbLatency::Sample trace;
     // Free the frame for reuse (a reused frame was taken out of the queue by PrepareLastFrame).
     const auto free_frame = [&] {
         std::scoped_lock fl{free_mutex};
@@ -577,6 +584,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         return;
     }
 
+    const auto acquired = trace.Mark();
     // Reset fence for queue submission. Do it here instead of GetRenderFrame() because we may
     // skip frame because of slow swapchain recreation. If a frame skip occurs, we skip signal
     // the frame's present fence and future GetRenderFrame() call will hang waiting for this frame.
@@ -655,8 +663,23 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
             cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eTransfer,
                                    vk::DependencyFlagBits::eByRegion, clear_done, {}, {});
         }
-        cmdbuf.blitImage(frame->image, vk::ImageLayout::eTransferSrcOptimal, swapchain_image,
-                         vk::ImageLayout::eTransferDstOptimal, blit, vk::Filter::eLinear);
+        // RecreateFrame uses the swapchain format. A full 1:1 SDR transfer
+        // needs no sampling or colour conversion. Keep the linear blit for
+        // any fit, stretch or upscaling that changes the pixel grid.
+        if (covers_all && frame->width == extent.width && frame->height == extent.height &&
+            !frame->is_hdr && instance.IsIntegrated() &&
+            instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows) {
+            const vk::ImageCopy copy{
+                .srcSubresource = blit.srcSubresource,
+                .dstSubresource = blit.dstSubresource,
+                .extent = {extent.width, extent.height, 1},
+            };
+            cmdbuf.copyImage(frame->image, vk::ImageLayout::eTransferSrcOptimal, swapchain_image,
+                             vk::ImageLayout::eTransferDstOptimal, copy);
+        } else {
+            cmdbuf.blitImage(frame->image, vk::ImageLayout::eTransferSrcOptimal, swapchain_image,
+                             vk::ImageLayout::eTransferDstOptimal, blit, vk::Filter::eLinear);
+        }
         // The runtime UI (dialogs, loading note, frame counter) over the frame, at display resolution.
         const bool ui = CfbOverlay::Visible();
         const std::array post_barriers{
@@ -721,12 +744,15 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
     info.AddSignal(swapchain.GetPresentReadySemaphore());
     info.AddSignal(frame->present_done);
     scheduler.Flush(info);
+    const auto submitted = trace.Mark();
 
     frame->unpresented = false;
 
     // A recreation the present asks for happens before the next acquire (StartFrame).
+    CfbLatency::Time locked;
     {
         std::scoped_lock submit_lock{Scheduler::submit_mutex};
+        locked = trace.Mark();
         bool usable = false;
         swapchain.Present(&usable);
         if (is_game_frame)
@@ -734,6 +760,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
                                               swapchain.UsesFifo());
     }
 
+    trace.Finish(is_reusing_frame ? "repeat" : "present", frame->ready_tick, acquired, submitted, locked);
     free_frame();
     if (!is_reusing_frame && is_game_frame) {
         DebugState.IncFlipFrameNum();

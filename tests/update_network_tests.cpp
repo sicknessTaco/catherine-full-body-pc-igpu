@@ -604,7 +604,7 @@ void TestAddressPolicyInController() {
   UpdateConfig config = fixture.Config();
   config.url_filter = nullptr;
   config.releases_url = "https://example.com/releases/latest";
-  config.download_url_prefix = "https://github.com/saulob/catherine-full-body-pc/releases/download/";
+  config.download_url_prefix = "https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases/download/";
   UpdateController controller(config);
   const UpdateSnapshot snapshot = CheckAndSettle(controller);
   ExpectFailedWithRetry(snapshot);

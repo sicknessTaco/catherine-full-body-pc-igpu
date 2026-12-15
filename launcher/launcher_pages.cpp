@@ -85,6 +85,11 @@ void PresentationRows(trg::Ui& ui) {
 }
 
 void GraphicsRows(trg::Ui& ui) {
+    if (ui.ConfirmRow("Integrated graphics", "Renders in a 960x540 window at a target of 30 FPS. Turns off SMAA, FSR 1 and RCAS.",
+                      "Use 540p", "Use a 960x540 window and 30 FPS with SMAA, FSR 1 and RCAS off?", "Apply preset")) {
+        ApplyIntegratedGraphicsPreset(ui.settings());
+        ui.SetStatus("540p preset selected. You can still change individual settings.");
+    }
     std::vector<trg::Option> resolutions;
     for (const CfbResolution& resolution : cfb_resolutions) {
         resolutions.push_back({resolution.key, resolution.name});

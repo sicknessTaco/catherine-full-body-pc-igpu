@@ -172,7 +172,7 @@ void TestReleases() {
     "tag_name": "v0.7.0",
     "draft": false,
     "prerelease": false,
-    "html_url": "https://github.com/saulob/catherine-full-body-pc/releases/tag/v0.7.0",
+    "html_url": "https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases/tag/v0.7.0",
     "assets": [
       {"name": "CatherineFullBodyPC-v0.7.0-windows-x64.zip",
        "browser_download_url": "https://github.com/example/release.zip",
@@ -674,8 +674,8 @@ void TestPackagingNames() {
   const std::string package = ReadFile(std::string(CFB_SOURCE_DIR) + "/tools/package.ps1");
   const std::string release_tools = ReadFile(std::string(CFB_SOURCE_DIR) + "/tools/_release.ps1");
   const std::string release_check = ReadFile(std::string(CFB_SOURCE_DIR) + "/tools/check-release-folder.ps1");
-  CHECK(config.find("https://api.github.com/repos/saulob/catherine-full-body-pc/releases/latest") != std::string::npos);
-  CHECK(config.find("https://github.com/saulob/catherine-full-body-pc/releases/download/") != std::string::npos);
+  CHECK(config.find("https://api.github.com/repos/sicknessTaco/catherine-full-body-pc-igpu/releases/latest") != std::string::npos);
+  CHECK(config.find("https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases/download/") != std::string::npos);
   CHECK(config.find("\"CatherineFullBodyPC-v\" + core_version + \"-windows-x64\"") != std::string::npos);
   CHECK(config.find("ReleasePackageName(version.CoreString()) + \".zip\"") != std::string::npos);
   CHECK(config.find("ReleasePackageName(version.CoreString()) + \".zip.sha256\"") != std::string::npos);
@@ -772,9 +772,11 @@ void TestConfig() {
   const UpdateConfig config = cfb::MakeUpdateConfig(release);
   CHECK(config.current_version == CFB_PORT_VERSION);
   CHECK(config.current_version == ProjectVersion());
+  CHECK(config.releases_url.find("/sicknessTaco/catherine-full-body-pc-igpu/") != std::string::npos);
+  CHECK(config.download_url_prefix.find("/sicknessTaco/catherine-full-body-pc-igpu/") != std::string::npos);
   CHECK(ParseVersion(config.current_version).has_value());
-  CHECK(config.releases_url == "https://api.github.com/repos/saulob/catherine-full-body-pc/releases/latest");
-  CHECK(config.download_url_prefix == "https://github.com/saulob/catherine-full-body-pc/releases/download/");
+  CHECK(config.releases_url == "https://api.github.com/repos/sicknessTaco/catherine-full-body-pc-igpu/releases/latest");
+  CHECK(config.download_url_prefix == "https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases/download/");
   const auto next = ParseVersion("0.1.1");
   CHECK(next.has_value());
   CHECK(cfb::ReleasePackageName("0.1.1") == "CatherineFullBodyPC-v0.1.1-windows-x64");
@@ -1672,7 +1674,7 @@ void TestIsolation() {
 void TestUrlPolicy() {
   std::printf("Update address policy\n");
   const std::vector<std::string> hosts = GitHubReleaseHosts();
-  CHECK(UrlHostAllowed("https://api.github.com/repos/saulob/catherine-full-body-pc/releases/latest", hosts));
+  CHECK(UrlHostAllowed("https://api.github.com/repos/sicknessTaco/catherine-full-body-pc-igpu/releases/latest", hosts));
   CHECK(UrlHostAllowed("https://release-assets.githubusercontent.com/github-production-release-asset/1?sig=a", hosts));
   CHECK(UrlHostAllowed("https://objects.githubusercontent.com/x", hosts));
   CHECK(UrlHostAllowed("HTTPS://GitHub.com:443/saulob", hosts));
@@ -1685,7 +1687,7 @@ void TestUrlPolicy() {
   CHECK(!UrlHostAllowed("https://", hosts));
   CHECK(!UrlHostAllowed("https://github.com/x", {}));
 
-  const std::string prefix = "https://github.com/saulob/catherine-full-body-pc/releases/download/";
+  const std::string prefix = "https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases/download/";
   CHECK(UrlAllowed(prefix + "v1.1.0/CatherineFullBodyPC-v1.1.0-windows-x64.zip", hosts, prefix));
   CHECK(UrlAllowed(prefix + "v1.1.0/CatherineFullBodyPC-v1.1.0-windows-x64.zip.sha256", hosts, prefix));
   CHECK(UrlAllowed(prefix + "v1.1.0/..CatherineFullBodyPC", hosts, prefix));
@@ -1697,7 +1699,7 @@ void TestUrlPolicy() {
   CHECK(!UrlAllowed("https://github.com/someone/else/releases/download/v1/CatherineFullBodyPC-v1-windows-x64.zip", hosts,
                     prefix));
   CHECK(!UrlAllowed("https://objects.githubusercontent.com/CatherineFullBodyPC-v1.1.0-windows-x64.zip", hosts, prefix));
-  CHECK(!UrlAllowed("http://github.com/saulob/catherine-full-body-pc/releases/download/v1.1.0/a.zip", hosts, prefix));
+  CHECK(!UrlAllowed("http://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases/download/v1.1.0/a.zip", hosts, prefix));
   CHECK(UrlAllowed("https://github.com/anything", hosts, ""));
 }
 
@@ -1710,7 +1712,7 @@ void TestLoopbackAddresses() {
   CHECK(!IsLoopbackUrl("http://127.0.0.1:80@example.com/x"));
   CHECK(!IsLoopbackUrl("http://127.0.0.1.example.com:80/x"));
   CHECK(!IsLoopbackUrl("http://localhost:50000/x"));
-  CHECK(!IsLoopbackUrl("https://github.com/saulob/catherine-full-body-pc/releases/latest"));
+  CHECK(!IsLoopbackUrl("https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases/latest"));
 }
 
 void TestPaths() {

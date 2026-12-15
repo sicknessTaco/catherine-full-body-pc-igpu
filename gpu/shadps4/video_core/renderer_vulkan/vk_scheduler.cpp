@@ -13,6 +13,7 @@
 #include <functional>
 
 #include "cfb_copy_pool.h"
+#include "cfb_latency.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "cfb_toggles.h"
 #include "video_core/renderer_vulkan/vk_wait_diagnostics.h"
@@ -468,10 +469,12 @@ void Scheduler::AllocateWorkerCommandBuffers() {
 }
 
 void Scheduler::SubmitExecution(SubmitInfo& info) {
+    CfbLatency::Sample trace;
     if (Common::DeviceLost::IsLost()) {
         Common::DeviceLost::Global().Observe("vkQueueSubmit");
     }
-    std::scoped_lock lk{submit_mutex};
+    std::unique_lock lk{submit_mutex};
+    const auto locked = trace.Mark();
     const u64 signal_value = work_semaphore.NextTick();
 
 #if TRACY_GPU_ENABLED
@@ -532,11 +535,13 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
     };
 
     ImGui::Core::TextureManager::Submit();
+    const auto prepared = trace.Mark();
     const auto submit_start = std::chrono::steady_clock::now();
     const s32 submit_result = Common::DeviceLost::CallWhileHealthy(
         Common::DeviceLost::Global(), Common::DeviceLost::Operation::QueueSubmit, "submit",
         signal_value, [&] { return instance.GetGraphicsQueue().submit(submit_info, info.fence); },
         work_semaphore.GetTimeline());
+    const auto sent = trace.Mark();
     // Driver-side submission stalls (residency, paging) are invisible in the GPU timings.
     if (const auto elapsed = std::chrono::steady_clock::now() - submit_start;
         elapsed >= std::chrono::milliseconds(8)) {
@@ -554,6 +559,8 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
 
     // Apply pending operations
     PopPendingOperations();
+    lk.unlock();
+    trace.Finish(info.fence ? "swap_submit" : "submit", signal_value, locked, prepared, sent);
 }
 
 void Scheduler::PriorityPendingOpsThread(std::stop_token stoken) {

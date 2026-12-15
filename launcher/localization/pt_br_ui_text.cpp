@@ -41,6 +41,12 @@ Upscaling	Upscaling
 Sharpening	Nitidez
 Sharpening strength	Intensidade da nitidez
 Render resolution	Resolução de renderização
+Integrated graphics	Gráficos integrados
+Renders in a 960x540 window at a target of 30 FPS. Turns off SMAA, FSR 1 and RCAS.	Renderiza em uma janela de 960x540 com meta de 30 FPS. Desativa SMAA, FSR 1 e RCAS.
+Use 540p	Usar 540p
+Use a 960x540 window and 30 FPS with SMAA, FSR 1 and RCAS off?	Usar uma janela de 960x540 e 30 FPS com SMAA, FSR 1 e RCAS desativados?
+Apply preset	Aplicar predefinição
+540p preset selected. You can still change individual settings.	Predefinição de 540p selecionada. Você ainda pode ajustar cada opção.
 Anti-aliasing	Antisserrilhamento
 Texture filtering	Filtragem de texturas
 Frame rate	Taxa de quadros
@@ -454,6 +460,7 @@ Unlimited is not available yet: the game's timing corrections need a fixed frame
 Online multiplayer requires 30 FPS in this version. Choose Gameplay > Frame rate > 30 FPS (Original) and restart the game to play online. Bug Report keeps working at any frame rate.	O multijogador online exige 30 FPS nesta versão. Escolha Jogabilidade > Taxa de quadros > 30 FPS (original) e reinicie o jogo para jogar online. Relatar erro continua funcionando em qualquer taxa de quadros.
 Native (1920x1080)	Nativa (1920x1080)
 480p (854x480)	480p (854x480)
+540p (960x540)	540p (960x540)
 720p (1280x720)	720p (1280x720)
 1440p (2560x1440)	1440p (2560x1440)
 1800p (3200x1800)	1800p (3200x1800)

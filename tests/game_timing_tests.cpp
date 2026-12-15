@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include "support/test_boot_image.h"
 #include <fstream>
 #include <initializer_list>
 #include <limits>
@@ -860,7 +861,7 @@ void TestRefusals() {
 }
 
 void TestRealImage() {
-    const auto path = std::filesystem::path(CFB_SOURCE_DIR) / "build" / "image" / kBuild / "boot.bin";
+    const auto path = TestBootImage(kBuild);
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         std::printf("real image: not present, skipped\n");
@@ -1874,7 +1875,7 @@ void TestPatchSafetyEveryRate() {
                     build, refused ? "REFUSED" : "FAIL");
     }
     std::printf("BUILD %s SUPPORTED timing sites verified on the synthetic image%s\n", kBuild,
-                std::filesystem::exists(std::filesystem::path(CFB_SOURCE_DIR) / "build" / "image" / kBuild / "boot.bin")
+                std::filesystem::exists(TestBootImage(kBuild))
                     ? " and the real boot image"
                     : "; the real boot image is unavailable");
 }
@@ -1940,8 +1941,17 @@ void TestWiring() {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    if (argc == 2 && std::strcmp(argv[1], "--real-image-only") == 0) {
+        if (!std::ifstream(TestBootImage(kBuild), std::ios::binary)) {
+            std::fprintf(stderr, "Missing test image. Set CFB_TEST_IMAGE_ROOT to game/image.\n");
+            return 2;
+        }
+        TestRealImage();
+        std::printf("native timing sites: %d checks, %d failures\n", g_checks, g_failures);
+        return g_checks > 0 && g_failures == 0 ? 0 : 1;
+    }
     TestSitesAndPlan();
     TestGroups();
     TestPuzzleFrames();

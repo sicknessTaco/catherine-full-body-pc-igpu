@@ -730,7 +730,8 @@ void TestUiTextCoverage() {
     static const std::regex banned(R"(\bpuzle\b|\b[12]J\b|\bJ[12]\b|\b[12]P\b|\bP[12]\b|Partida Ranqueada|Partida Casual|Partida com Amigo)");
     static const std::set<std::string_view> same = {
         "Online", "Offline", "OK", "Lobby", "Touchpad", "VSync", "Status", "Menu", "Online, em uma sala", "Monitor", "Upscaling", "Letterbox", "480p (854x480)",
-        "720p (1280x720)", "1440p (2560x1440)", "1800p (3200x1800)", "4K (3840x2160)", "Jogando - Babel", "%s    Offline",
+        "540p (960x540)", "720p (1280x720)", "1440p (2560x1440)", "1800p (3200x1800)", "4K (3840x2160)",
+        "Jogando - Babel", "%s    Offline",
         "%s    Playing - Babel"};
     for (const localization::UiTextRow& row : localization::PortugueseBrazilUiText().rows) {
         const auto list = [](const std::string& s) {

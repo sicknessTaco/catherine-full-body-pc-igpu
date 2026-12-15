@@ -14,6 +14,7 @@
 
 #include "cfb_online_prompt_layout.h"
 #include "cfb_present.h"
+#include "cfb_skinning.h"
 #include "common/thread.h"
 
 namespace {
@@ -534,6 +535,21 @@ void TestProductionWiring() {
     static_assert(std::chrono::steady_clock::is_steady);
 }
 
+void TestSkinningCoverage() {
+    using CfbSkinning::FullOverwrite;
+    CHECK(FullOverwrite(1, 28, 1, 1, 1, 64, 1, 1));
+    CHECK(FullOverwrite(64, 1792, 1, 1, 1, 64, 1, 1));
+    CHECK(FullOverwrite(65, 1820, 2, 1, 1, 64, 1, 1));
+    CHECK(!FullOverwrite(0, 0, 0, 1, 1, 64, 1, 1));
+    CHECK(!FullOverwrite(65, 1820, 1, 1, 1, 64, 1, 1));
+    CHECK(!FullOverwrite(65, 1820, 2, 2, 1, 64, 1, 1));
+    CHECK(!FullOverwrite(65, 1820, 2, 1, 1, 32, 1, 1));
+    CHECK(!FullOverwrite(65, 1820, 2, 1, 1, 64, 1, 2));
+    CHECK(!FullOverwrite(64, 1820, 1, 1, 1, 64, 1, 1));
+    CHECK(!FullOverwrite(65, 1792, 2, 1, 1, 64, 1, 1));
+    CHECK(!FullOverwrite(0x40000001u, 28, 16777217, 1, 1, 64, 1, 1));
+}
+
 void TestOnlinePromptPlacement() {
     for (const float scale : {1.0f, 1.5f, 2.25f}) {
         const auto button = CfbOverlay::PlaceOnlinePrompt(100, 80, 1920 * scale, 1080 * scale, true);
@@ -564,6 +580,7 @@ int main() {
     TestCadence();
     TestStalls();
     TestProductionWiring();
+    TestSkinningCoverage();
     TestOnlinePromptPlacement();
     std::printf("present tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

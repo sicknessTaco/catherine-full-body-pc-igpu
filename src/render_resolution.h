@@ -21,7 +21,7 @@ typedef struct {
     int width, height;
 } CfbResolution;
 
-#define CFB_RESOLUTION_COUNT 6
+#define CFB_RESOLUTION_COUNT 7
 #define CFB_NATIVE_WIDTH 1920
 #define CFB_NATIVE_HEIGHT 1080
 extern const CfbResolution cfb_resolutions[CFB_RESOLUTION_COUNT];

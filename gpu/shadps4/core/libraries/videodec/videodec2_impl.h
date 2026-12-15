@@ -4,7 +4,9 @@
 #pragma once
 
 #include <memory>
+#include <deque>
 #include <queue>
+#include <vector>
 
 #include "videodec2.h"
 
@@ -42,9 +44,24 @@ private:
     using AVCodecContextPtr = std::unique_ptr<AVCodecContext, decltype(&ReleaseAVCodecContext)>;
     using SwsContextPtr = std::unique_ptr<SwsContext, decltype(&ReleaseSwsContext)>;
 
-    void DrainFrames();
+    bool DrainFrames();
+    void RetirePackets(size_t count);
+    void Remember(AVPacketPtr packet);
+    bool RecoverOnCpu(bool flushing);
+    s32 Deliver(OrbisVideodec2FrameBuffer& frame_buffer, OrbisVideodec2OutputInfo& output_info,
+                bool flushing);
+    // One access unit per picture in these USM streams. Keep compressed data
+    // only until the next self-contained keyframe has actually been delivered.
+    std::deque<AVPacketPtr> m_history;
+    std::vector<AVPacketPtr> m_spares;
+    size_t m_history_bytes{}, m_delivered{};
+    u64 m_preceding{};
+    bool m_history_valid{true};
+    u64 m_inputs{}, m_outputs{}, m_transfers{};
+    AVFramePtr m_receive{nullptr, &ReleaseAVFrame};
+    AVFramePtr m_spare_frame{nullptr, &ReleaseAVFrame};
     AVFramePtr ConvertNV12Frame(AVFrame& frame);
-    s32 WriteOutput(AVFramePtr frame, OrbisVideodec2FrameBuffer& frame_buffer,
+    s32 WriteOutput(AVFramePtr& frame, OrbisVideodec2FrameBuffer& frame_buffer,
                     OrbisVideodec2OutputInfo& output_info);
 
 private:

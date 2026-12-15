@@ -76,7 +76,13 @@ if (-not $tc) {
 } else {
     $fixture = New-TestTempDirectory 'cfb-ffmpeg-config-tests' $repo
     $savedPath = $env:PATH
+    $savedPkgConfigPath = $env:PKG_CONFIG_PATH
+    $savedPkgConfigLibdir = $env:PKG_CONFIG_LIBDIR
     try {
+        # The developer shell can point at the real build. Exercise only
+        # the fake prefixes, even when the test is run just after linking.
+        $env:PKG_CONFIG_PATH = $null
+        $env:PKG_CONFIG_LIBDIR = $null
         $env:PATH = "$tc;$env:PATH"
         $root = $fixture.Path
         $source = Join-Path $root 'source'
@@ -123,6 +129,8 @@ if (-not $tc) {
         Check ($partialResult.Code -ne 0) "a prefix without swscale never falls back to another FFmpeg: $($partialResult.Out)"
     } finally {
         $env:PATH = $savedPath
+        $env:PKG_CONFIG_PATH = $savedPkgConfigPath
+        $env:PKG_CONFIG_LIBDIR = $savedPkgConfigLibdir
         Remove-TestTempDirectory $fixture
     }
 }

@@ -2,6 +2,9 @@
 
 #include <stdio.h>
 #include <string.h>
+#ifdef __AVX2__
+#include <immintrin.h>
+#endif
 
 static int fail(char *error, size_t size, const char *what, const char *problem, uint64_t offset) {
     if (error && size) snprintf(error, size, "%s: %s at image offset 0x%llx", what, problem, (unsigned long long)offset);
@@ -84,7 +87,29 @@ uint32_t cfb_pattern_count(const uint8_t *image, uint64_t size, const short *pat
                            uint64_t *first) {
     uint32_t found = 0;
     if (!count || pattern[0] == CFB_ANY || count > size) return 0;
-    for (uint64_t at = 0; at <= size - count && found < limit; ++at) {
+    uint64_t at = 0;
+#ifdef __AVX2__
+    // Test 32 possible starts at once. No read crosses the end of the image,
+    // even with a wildcard suffix. Recheck every candidate in address order.
+    size_t last = count - 1;
+    while (last && pattern[last] == CFB_ANY) --last;
+    const __m256i a = _mm256_set1_epi8((char)pattern[0]);
+    const __m256i b = _mm256_set1_epi8((char)pattern[last]);
+    const uint64_t starts = size - count + 1;
+    for (; starts - at >= 32 && found < limit; at += 32) {
+        const __m256i head = _mm256_loadu_si256((const __m256i *)(image + at));
+        const __m256i tail = _mm256_loadu_si256((const __m256i *)(image + at + last));
+        const __m256i possible = _mm256_and_si256(_mm256_cmpeq_epi8(a, head), _mm256_cmpeq_epi8(b, tail));
+        uint32_t mask = (uint32_t)_mm256_movemask_epi8(possible);
+        while (mask && found < limit) {
+            const uint64_t pos = at + __builtin_ctz(mask);
+            mask &= mask - 1;
+            if (!cfb_pattern_at(image, size, pos, pattern, count)) continue;
+            if (!found++ && first) *first = pos;
+        }
+    }
+#endif
+    for (; at <= size - count && found < limit; ++at) {
         if (image[at] != (uint8_t)pattern[0] || !cfb_pattern_at(image, size, at, pattern, count)) continue;
         if (!found++ && first) *first = at;
     }
