@@ -4,8 +4,8 @@
 
 ### Native PS4-to-PC port for Windows and experimental Linux/Steam Deck, with up to 240 FPS, Brazilian Portuguese translation, online multiplayer, up to 4K, the TRG Launcher, and an experimental Intel integrated graphics compatibility initiative.
 
-[![Upstream release](https://img.shields.io/github/v/release/saulob/catherine-full-body-pc?style=for-the-badge&label=upstream%20release&color=d12a78&labelColor=2b1020&include_prereleases&cacheSeconds=300)](https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases/latest)
-[![Upstream downloads](https://img.shields.io/github/downloads/saulob/catherine-full-body-pc/total?style=for-the-badge&color=d12a78&labelColor=2b1020&cacheSeconds=300)]
+[![Latest release](https://img.shields.io/github/v/release/sicknessTaco/catherine-full-body-pc-igpu?style=for-the-badge&label=release&color=d12a78&labelColor=2b1020&include_prereleases&cacheSeconds=300)](https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/sicknessTaco/catherine-full-body-pc-igpu/total?style=for-the-badge&color=d12a78&labelColor=2b1020&cacheSeconds=300)](https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases)
 [![Platforms](https://img.shields.io/badge/Platforms-Windows-d12a78?style=for-the-badge&labelColor=2b1020)](https://github.com/sicknessTaco/catherine-full-body-pc-igpu)
 
 <sub>The game's original PS4 x86-64 code runs directly on the PC, with replacement PS4 system libraries and a Vulkan renderer derived from <a href="https://github.com/shadps4-emu/shadPS4">shadPS4</a>. It is not the Switch version and not an emulator. <b>The game itself is not included</b>: bring your own legally obtained, decrypted Catherine: Full Body PS4 package of a supported build.</sub>
