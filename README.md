@@ -64,8 +64,6 @@ The following features are inherited from the upstream project; their availabili
 ## What you need
 
 - Windows 10 (1903 or newer) or Windows 11, 64-bit
-- **Or, experimental:** Linux x86-64 with glibc 2.31 or newer, including the Steam Deck (see
-  [Linux and Steam Deck](#linux-and-steam-deck))
 - A graphics card and driver with **Vulkan 1.3** for the current upstream renderer. Intel iGPU and legacy graphics compatibility are experimental targets of this fork; a reduced graphics API requirement is not yet confirmed.
 - A processor with AVX and LZCNT (Intel Haswell, AMD FX or newer)
 - About 13 GB of free space for the installed game
@@ -237,26 +235,6 @@ The launcher's **Bug Report** page sends a report without an account:
 **My reports** lists the reports sent from this PC with their status and the developer's replies. A crash dump of that
 session goes along unless you clear its box; it contains part of the game's memory and is not filtered.
 
-## Linux and Steam Deck
-
-**Experimental.** This is a native Linux x86-64 build, not Proton or Wine, with the same launcher, intended game features
-and supported builds as Windows. The AppImage is built on Ubuntu 20.04, so it runs on glibc 2.31 or newer (Ubuntu 20.04,
-SteamOS 3 and later distributions), and needs a Vulkan 1.3 driver, X11 or Wayland, and `curl` for updates and Bug Report.
-It passes focused automated Linux tests and packaging checks, but **has not yet been played on a Linux desktop** and
-**has not been tested on a Steam Deck**.
-
-1. Download **CatherineFullBodyPC-v&lt;version&gt;-x86_64.AppImage** from the
-   [latest release](https://github.com/saulob/catherine-full-body-pc/releases/latest) into a folder of its own.
-2. Make it executable (`chmod +x`, or the file manager's **Properties**).
-3. Run it. FUSE is not required: without it the AppImage extracts itself and runs from there for that run.
-4. Install your own game package from the **Play** page, then press **PLAY**.
-
-On a Steam Deck, do this in Desktop Mode, then add the AppImage to Steam with **Add a Non-Steam Game**. Do not force
-Proton. Put `--launcher` in its Launch Options to open the launcher in Game Mode.
-
-`game/`, `user/` and `logs/` are created beside the AppImage, or in `~/.local/share/CatherineFullBodyPC` when that folder
-is read-only. More detail is in [docs/LINUX.md](docs/LINUX.md).
-
 ## Windows SmartScreen
 
 Windows may warn the first time you run the program, because the release is not digitally signed. If you downloaded it
@@ -303,16 +281,6 @@ Install [MSYS2](https://www.msys2.org); the scripts install the missing packages
 .\tools\test.ps1              # headless tests
 .\tools\package-release.ps1   # the Windows ZIP and the Linux AppImage, with their checks
 ```
-
-### Linux (Ubuntu 20.04, x86-64)
-
-```sh
-tools/build.sh                # build/cmake/linux/bin/catherine_full_body
-tools/build.sh --test         # headless suites
-tools/package-linux.sh        # dist/CatherineFullBodyPC-v<version>-x86_64.AppImage
-```
-
-See [docs/LINUX.md](docs/LINUX.md) for the build environment.
 
 ## Repository layout
 
