@@ -1268,6 +1268,17 @@ void Rasterizer::DispatchDirect() {
     DispatchRecord(pipeline);
 }
 
+// The title and character scenes run this skinning kernel repeatedly into
+// adjacent regions of the sparse vertex arena. On Intel UHD the same draws
+// intermittently fetch outliers if either side uses direct arena descriptors.
+// Keep the guest shader and isolate both its inputs and output per dispatch.
+static bool StageSkinning(const Instance& instance, const Shader::Info& cs) {
+    return cs.pgm_hash == 0x5c33798f && cs.sw_stage == Shader::SwStage::Compute &&
+           cs.buffers.size() == 4 && cs.buffers[3].is_written &&
+           instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows &&
+           instance.IsIntegrated();
+}
+
 void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
     FrameCapture::Poll();
     scheduler.PopPendingOperations();
@@ -1298,6 +1309,33 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
 
     scheduler.EndRendering();
     mark();
+    StagingBufferRef vertices{};
+    BoundBuffer destination{};
+    if (StageSkinning(instance, cs) && buffer_infos.size() == 4 && !bound_buffers.empty()) {
+        auto& target = bound_buffers.back();
+        auto& descriptor = buffer_infos[3];
+        if ((target.access & vk::AccessFlagBits2::eShaderWrite) &&
+            target.buffer->Handle() == descriptor.buffer &&
+            target.offset == descriptor.offset + push_data.buf_offsets[3] &&
+            target.size + push_data.buf_offsets[3] == descriptor.range &&
+            target.size && target.size % 28 == 0 && target.offset % 4 == 0) {
+            destination = target;
+            vertices = runtime.GetStagingPool().Request(target.size,
+                VideoCore::MemoryType::DeviceLocal, instance.StorageMinAlignment());
+            // Preserve the tail if the count is smaller than the descriptor.
+            const vk::BufferCopy init{
+                .srcOffset = target.offset, .dstOffset = vertices.offset, .size = target.size,
+            };
+            runtime.CopyBuffer(target.buffer, vertices.buffer, std::span{&init, 1});
+            runtime.FlushBarriers();
+            descriptor = vk::DescriptorBufferInfo{
+                .buffer = vertices.buffer->Handle(), .offset = vertices.offset, .range = target.size,
+            };
+            push_data.AddOffset(3, 0);
+            target.buffer = vertices.buffer;
+            target.offset = vertices.offset;
+        }
+    }
     pipeline->BindResources(set_writes, push_data);
 
     const vk::Pipeline handle = pipeline->Handle();
@@ -1312,6 +1350,14 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
     DebugState.IncDispatch();
 
     ResetBindings(true);
+    if (vertices.buffer) {
+        // ResetBindings registered the compute write. CopyBuffer orders it
+        // before the transfer and tracks the write for vertex input.
+        const vk::BufferCopy result{
+            .srcOffset = vertices.offset, .dstOffset = destination.offset, .size = destination.size,
+        };
+        runtime.CopyBuffer(vertices.buffer, destination.buffer, std::span{&result, 1});
+    }
     scheduler.KickRecording();
 }
 
@@ -1671,7 +1717,7 @@ void Rasterizer::EmitVertexBuffers() {
     }
     const auto buffers = scheduler.RecordData(std::span<const vk::Buffer>{v.host_buffers.data(), num_buffers});
     const auto offsets = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_offsets.data(), num_buffers});
-    if (dynamic_input) {
+    if (dynamic_input || UseStaticVertexStride(instance)) {
         scheduler.Record([num_buffers, buffers, offsets](vk::CommandBuffer cmdbuf) {
             cmdbuf.bindVertexBuffers(0, num_buffers, buffers.data(), offsets.data());
         });
@@ -2057,6 +2103,7 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                              Shader::Backend::Bindings& binding,
                              Shader::PushData& push_data, u32& write_index) {
     const u64 alignment = instance.StorageMinAlignment();
+    const bool stage_skinning = StageSkinning(instance, stage);
     for (u32 buffer_index = 0; buffer_index < stage.buffers.size(); ++buffer_index) {
         const auto& desc = stage.buffers[buffer_index];
         const RingBinding* ring = num_ring_stages ? FindRingBinding(stage, buffer_index) : nullptr;
@@ -2155,8 +2202,12 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                     LOG_ERROR(Render, "Clamped size from {} to {} for stage {:#x}",
                               vsharp.GetSize(), size, stage.pgm_hash);
                 }
-                const auto [buffer, offset] = buffer_cache.ObtainBuffer(
-                    vsharp.base_address, size, desc.is_written, desc.is_formatted);
+                // Snapshot CPU inputs in aligned, submission-owned storage.
+                // ObtainBufferForImage keeps GPU-modified input authoritative.
+                const auto [buffer, offset] = stage_skinning && !desc.is_written
+                    ? buffer_cache.ObtainBufferForImage(vsharp.base_address, size)
+                    : buffer_cache.ObtainBuffer(vsharp.base_address, size, desc.is_written,
+                                                desc.is_formatted);
                 if (!desc.is_written && stage.sw_stage == Shader::SwStage::Vertex)
                     native_context_probe.BindVertex({vsharp.base_address, size, buffer == &buffer_cache.GetStreamBuffer()},
                                                     CfbNativeContext::Samples(), true);

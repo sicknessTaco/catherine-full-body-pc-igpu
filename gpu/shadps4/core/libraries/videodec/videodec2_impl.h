@@ -51,6 +51,10 @@ private:
     AVCodecContextPtr m_codec_context{nullptr, &ReleaseAVCodecContext};
     SwsContextPtr m_sws_context{nullptr, &ReleaseSwsContext};
     std::queue<AVFramePtr> m_frame_queue;
+    struct DecodeStats {
+        u64 previous_us{}, elapsed_us{}, peak_us{}, longest_gap_us{};
+        unsigned frames{}, over_budget{}, gaps{};
+    } m_stats;
 };
 
 } // namespace Libraries::Videodec2

@@ -57,6 +57,11 @@ StagingBufferPool::~StagingBufferPool() = default;
 
 StagingBufferRef StagingBufferPool::Request(u64 size, MemoryType type, u64 alignment,
                                             bool deferred) {
+    // Skinning output has a 28-byte stride. The next allocation can be a
+    // storage descriptor and a compressed-image transfer (16-byte blocks).
+    if (type == MemoryType::DeviceLocal) {
+        alignment = std::max<u64>({alignment, 16, instance.StorageMinAlignment()});
+    }
     Ring& ring = rings[u32(type)];
     if (deferred || size > BLOCK_SIZE) {
         return RequestLarge(size, type, deferred);

@@ -453,6 +453,9 @@ namespace {
 
 /// Sizes of the structures meta and key blobs copy as raw bytes: a build where one differs reads
 /// the blobs of another as stale, also when a version constant was not raised.
+constexpr size_t GraphicsKeyDiskSize = offsetof(GraphicsPipelineKey, vertex_strides);
+static_assert(GraphicsKeyDiskSize + sizeof(GraphicsPipelineKey::vertex_strides) ==
+              sizeof(GraphicsPipelineKey));
 constexpr u64 BlobLayoutTag() {
     constexpr std::array sizes = {
         sizeof(Shader::InfoPersistent),         sizeof(Shader::PersistentSrtInfo),
@@ -460,7 +463,7 @@ constexpr u64 BlobLayoutTag() {
         sizeof(Shader::VsAttribSpecialization), sizeof(Shader::BufferSpecialization),
         sizeof(Shader::ImageSpecialization),    sizeof(Shader::FMaskSpecialization),
         sizeof(Shader::SamplerSpecialization),  sizeof(Shader::Gcn::VertexAttribute),
-        sizeof(GraphicsPipelineKey),            sizeof(GraphicsPipeline::SerializationSupport),
+        GraphicsKeyDiskSize,                    sizeof(GraphicsPipeline::SerializationSupport),
     };
     u64 tag = 0xcbf29ce484222325ULL;
     for (const size_t size : sizes) {
@@ -937,6 +940,17 @@ struct PipelineCache::CachedPipelineKey {
     GraphicsPipelineKey graphics_key{};
     GraphicsPipeline::SerializationSupport sdata{};
     std::array<u64, MaxShaderStages> prints{}; ///< graphics: the binary hash of each stage
+
+    bool RestoreStrides(const Instance& instance) {
+        if (compute || !UseStaticVertexStride(instance)) return true;
+        const auto& bindings = sdata.vertex_bindings;
+        if (bindings.size() > MaxVertexBufferCount) return false;
+        for (size_t i = 0; i < bindings.size(); ++i) {
+            if (bindings[i].stride > 0x3fff) return false; // GCN stride is 14 bits.
+            graphics_key.vertex_strides[i] = static_cast<u16>(bindings[i].stride);
+        }
+        return true;
+    }
 };
 
 bool PipelineCache::ReadPipelineKey(std::vector<u8>&& blob, CachedPipelineKey& key) {
@@ -1001,13 +1015,14 @@ PipelineCache::CacheLoad PipelineCache::LoadComputePipeline(const CachedPipeline
 void GraphicsPipelineKey::Serialize(Serialization::Archive& ar) const {
     Serialization::Writer key{ar};
 
-    key.Write(this, sizeof(*this));
+    key.Write(this, GraphicsKeyDiskSize);
 }
 
 bool GraphicsPipelineKey::Deserialize(Serialization::Archive& ar) {
     Serialization::Reader key{ar};
 
-    key.Read(this, sizeof(*this));
+    vertex_strides.fill(0);
+    key.Read(this, GraphicsKeyDiskSize);
     return true;
 }
 
@@ -1212,7 +1227,7 @@ void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
             report();
 
             CachedPipelineKey key{};
-            if (!ReadPipelineKey(std::move(data), key)) {
+            if (!ReadPipelineKey(std::move(data), key) || !key.RestoreStrides(instance)) {
                 RemoveStale(Storage::BlobType::PipelineKey, name, "damaged or of another build");
                 return;
             }
@@ -1344,7 +1359,7 @@ void PipelineCache::ReadWarmEntry(BackgroundWarmup& warm, std::vector<u8>&& data
     SCOPE_EXIT { warm.entry_ns += ElapsedNs(entry_started); ++warm.entries; };
     const auto skip = [&] { warm.done.fetch_add(1, std::memory_order_relaxed); };
     CachedPipelineKey key{};
-    if (!ReadPipelineKey(std::move(data), key)) {
+    if (!ReadPipelineKey(std::move(data), key) || !key.RestoreStrides(instance)) {
         RemoveStaleKey(name, "damaged or of another build");
         return skip();
     }

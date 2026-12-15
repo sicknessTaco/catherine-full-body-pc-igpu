@@ -48,6 +48,14 @@ Swapchain::Swapchain(const Instance& instance_, const Frontend::WindowSDL& windo
     FindPresentFormat();
     FindPresentMode();
 
+    // On Intel UMA, synchronize reuse of the actual presentation image too.
+    // The per-slot timeline only guarantees reuse of the acquire semaphore.
+    if (instance.IsIntegrated() &&
+        instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows) {
+        auto [result, fence] = instance.GetDevice().createFenceUnique({});
+        ASSERT_MSG(result == vk::Result::eSuccess, "Cannot create swapchain acquisition fence");
+        acquire_fence = std::move(fence);
+    }
     const bool created = Create(window.GetWidth(), window.GetHeight());
     ASSERT_MSG(created, "The window surface has no area at start-up");
     ImGui::Core::Initialize(instance, window, image_count, surface_format.format);
@@ -154,15 +162,32 @@ void Swapchain::SetHDR(bool hdr) {
 }
 
 bool Swapchain::AcquireNextImage() {
+    // Acquisition slots rotate independently of the render frames and image indices.
+    // Wait for the previous binary wait to finish before re-signalling the slot.
+    auto& prior = acquire_waits[frame_index];
+    if (prior.timeline) {
+        prior.timeline->Wait(prior.tick);
+        prior = {};
+    }
     vk::Device device = instance.GetDevice();
     const vk::Result result = vk::Result(Common::DeviceLost::CallWhileHealthy(
         Common::DeviceLost::Global(), Common::DeviceLost::Operation::AcquireNextImage, "acquire", 0,
         [&] {
             return device.acquireNextImageKHR(swapchain, std::numeric_limits<u64>::max(),
-                                              image_acquired[frame_index], VK_NULL_HANDLE,
+                                              image_acquired[frame_index], acquire_fence.get(),
                                               &image_index);
         }));
 
+    if (acquire_fence && (result == vk::Result::eSuccess || result == vk::Result::eSuboptimalKHR)) {
+        const s32 waited = Common::DeviceLost::WaitWhileHealthy(
+            Common::DeviceLost::Global(), Common::DeviceLost::Operation::WaitForFences,
+            "acquire", 0, [&] {
+                return device.waitForFences(*acquire_fence, true, std::numeric_limits<u64>::max());
+            });
+        ASSERT_MSG(waited == Common::DeviceLost::Success, "Swapchain acquisition wait failed");
+        const auto reset = device.resetFences(*acquire_fence);
+        ASSERT_MSG(reset == vk::Result::eSuccess, "Cannot reset swapchain acquisition fence");
+    }
     const CfbPresent::SwapResult kind = CfbPresent::ClassifyAcquire(int(result));
     if (kind == CfbPresent::SwapResult::Failure) {
         LOG_CRITICAL(Render_Vulkan, "Swapchain acquire returned unknown result {}",
@@ -325,6 +350,7 @@ void Swapchain::Destroy() {
 
 void Swapchain::RefreshSemaphores() {
     const vk::Device device = instance.GetDevice();
+    acquire_waits.assign(image_count, AcquireWait{});
     image_acquired.resize(image_count);
     present_ready.resize(image_count);
 

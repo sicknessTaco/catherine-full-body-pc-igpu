@@ -560,6 +560,7 @@ target_link_libraries(cfb-broken-pipe-tests PRIVATE ${CFB_SOCKET_LIBS})
 add_executable(cfb-videodec-tests EXCLUDE_FROM_ALL tests/videodec_tests.cpp gpu/shadps4/core/libraries/videodec/video_utils.cpp)
 set_target_properties(cfb-videodec-tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_include_directories(cfb-videodec-tests PRIVATE gpu/shim gpu/shadps4)
+target_include_directories(cfb-videodec-tests SYSTEM PRIVATE "${CFB_FFMPEG_PREFIX}/include")
 target_compile_options(cfb-videodec-tests PRIVATE -Wall -Wextra -Werror)
 
 # pt-BR movie picture text: synthetic pictures, and the real movies decoded by the port's Videodec2 (tools\test.ps1).

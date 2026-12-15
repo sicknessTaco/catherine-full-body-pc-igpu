@@ -51,6 +51,9 @@ target_include_directories(cfb_launcher_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} 
 # shell32. The Online page's settings, model and lobby client: cfb_net.
 target_link_libraries(cfb_launcher_core PUBLIC trg_core SDL3::SDL3 cfb_keys cfb_startup cfb_game_patches cfb_net PRIVATE ZLIB::ZLIB)
 if (WIN32)
+    # BCryptHash and the algorithm pseudo-handles require the Windows 10 SDK target.
+    set_source_files_properties(crypto_win.cpp PROPERTIES
+        COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00;NTDDI_VERSION=0x0A000007")
     target_link_libraries(cfb_launcher_core PRIVATE bcrypt advapi32 shell32)
 else()
     target_link_libraries(cfb_launcher_core PRIVATE OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})

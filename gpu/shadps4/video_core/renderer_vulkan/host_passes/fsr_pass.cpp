@@ -132,7 +132,7 @@ void FsrPass::Create(vk::Device device, VmaAllocator allocator, u32 num_images) 
 
 vk::ImageView FsrPass::Render(vk::CommandBuffer cmdbuf, vk::ImageView input,
                               vk::Extent2D input_size, vk::Extent2D output_size, Settings settings,
-                              bool hdr) {
+                              bool hdr, u32 frame_id) {
     // cfb: FSR 1 upscales when the window is larger; RCAS alone also runs at the same size.
     if (!CfbGraphics::FsrPassRuns(settings.enable, settings.use_rcas, int(input_size.width),
                                    int(input_size.height), int(output_size.width),
@@ -148,10 +148,9 @@ vk::ImageView FsrPass::Render(vk::CommandBuffer cmdbuf, vk::ImageView input,
     }
     auto [width, height] = cur_size;
 
-    auto& img = available_imgs[cur_image];
-    if (++cur_image >= available_imgs.size()) {
-        cur_image = 0;
-    }
+    // GetRenderFrame retired this exact slot. An independent ring can drift when
+    // FSR is bypassed or a frame is dropped and resize an image still being sampled.
+    auto& img = available_imgs[frame_id];
 
     if (img.dirty) {
         CreateImages(img);

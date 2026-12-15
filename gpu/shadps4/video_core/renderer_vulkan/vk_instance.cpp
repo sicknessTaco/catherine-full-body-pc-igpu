@@ -21,6 +21,8 @@
 #include "cfb_abi_probe.h"
 #include "cfb_graphics.h"
 #include "cfb_settings.h"
+#include "cfb_threads.h"
+#include "cfb_toggles.h"
 #include "sdl_window.h"
 #include "startup_stage.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
@@ -441,6 +443,27 @@ bool Instance::CreateDevice() {
     // vertex input is then built into the pipelines instead.
     if (driver_id == vk::DriverId::eIntelProprietaryWindows) {
         LOG_WARNING(Render_Vulkan, "Vertex input dynamic state left off on this Intel driver");
+        // The title scene streams both meshes and changing textures from guest
+        // memory. Snapshot those bytes on the submitting thread before reuse.
+        // Select this policy before any scheduler or draw worker is constructed.
+        const auto* mode = std::getenv("CFB_INTEL_COMPAT");
+        if (IsIntegrated() && (mode ? mode[0] != '0' : CfbThreads::Available() <= 4)) {
+            u64 mask = CfbToggle::DeferredStreamCopies | CfbToggle::DeferredUploads |
+                       CfbToggle::TextureSetMemo | CfbToggle::RenderStateMemo;
+            if (mode && mode[0] == '2') {
+                // Diagnostic fallback for persistent corruption: use native transfers
+                // and re-resolve resource bindings without speculative lookups.
+                mask |= CfbToggle::MultiCopyShader | CfbToggle::TextureBindingMemo |
+                        CfbToggle::TextureViewMemo | CfbToggle::FindImageCache |
+                        CfbToggle::UpdateImageFastPath | CfbToggle::EarlyDrawInputs |
+                        CfbToggle::ThreadedRecording;
+            }
+            __atomic_fetch_or(&runtime_disabled_optimizations, mask, __ATOMIC_RELAXED);
+            // The write mask already participates in the pipeline key.
+            dynamic_state_3_features.extendedDynamicState3ColorWriteMask = false;
+            std::printf("Intel integrated GPU: synchronous resource uploads, static color masks (%s)\n",
+                        mode && mode[0] == '2' ? "strict" : "standard");
+        }
     } else {
         vertex_input_dynamic_state =
             add_extension(VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME);

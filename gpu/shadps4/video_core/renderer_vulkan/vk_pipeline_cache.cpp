@@ -706,6 +706,10 @@ bool PipelineCache::PrepareGraphicsPipeline(PipelineSelection& worker_sel) {
 }
 
 const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& prepared) {
+    // A V# table behind a pointer may change without a register change.
+    if (UseStaticVertexStride(instance)) {
+        return nullptr;
+    }
     if (prepared.state.load(std::memory_order_acquire) != PreparedDraw::Ready ||
         prepared.reg_checksum != liverpool->gfx_reg_checksum) {
         return nullptr;
@@ -1087,13 +1091,16 @@ bool PipelineCache::RefreshGraphicsStages(PipelineSelection& sel) {
     const auto* vs_info = sel.infos[static_cast<u32>(SwStage::Vertex)];
     if (vs_info && sel.fetch_shader && !instance.IsVertexInputDynamicState()) {
         // Without vertex input dynamic state, the pipeline needs to specialize on format.
-        // Stride will still be handled outside the pipeline using dynamic state.
+        const bool static_stride = UseStaticVertexStride(instance);
         u32 vertex_binding = 0;
         for (const auto& attrib : sel.fetch_shader->attributes) {
             const auto& buffer = attrib.GetSharp(*vs_info);
             ASSERT_MSG(vertex_binding < MaxVertexBufferCount,
                        "Vertex attribute binding count exceeded limit: {} >= {}", vertex_binding,
                        MaxVertexBufferCount);
+            if (static_stride) {
+                key.vertex_strides[vertex_binding] = static_cast<u16>(buffer.GetStride());
+            }
             key.vertex_buffer_formats[vertex_binding++] =
                 Vulkan::LiverpoolToVK::SurfaceFormat(buffer.GetDataFmt(), buffer.GetNumberFmt());
         }

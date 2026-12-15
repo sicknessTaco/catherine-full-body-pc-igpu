@@ -1,6 +1,7 @@
 // Videodec2 ABI sizes and the NV12 frame buffer layout, with synthetic frames: no decoder, no game files.
 #include <cstdio>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 extern "C" {
@@ -86,6 +87,36 @@ void TestCopyWithPaddedSource() {
     for (int y = 0; y < 8; ++y) CHECK(!std::memcmp(out.data() + 64 * 16 + y * 64, planes.chroma.data() + y * 96, 64));
 }
 
+void TestDirectPlanar() {
+    for (auto size : {std::pair{1920, 1088}, std::pair{1280, 720}, std::pair{65, 17}}) {
+        const auto [w, h] = size;
+        const int pitch = (w + 63) & ~63, rows = (h + 15) & ~15;
+        const int cw = (w + 1) / 2, ch = (h + 1) / 2;
+        Planes ref(w, h, pitch, pitch);
+        std::vector<u8> u((cw + 5) * ch), v((cw + 7) * ch);
+        for (int y = 0; y < ch; ++y) {
+            for (int x = 0; x < cw; ++x) {
+                u[y * (cw + 5) + x] = ref.chroma[y * pitch + 2 * x];
+                v[(ch - 1 - y) * (cw + 7) + x] = ref.chroma[y * pitch + 2 * x + 1];
+            }
+        }
+        auto src = ref.frame;
+        src.format = AV_PIX_FMT_YUV420P;
+        src.data[1] = u.data();
+        src.linesize[1] = cw + 5;
+        src.data[2] = v.data() + (ch - 1) * (cw + 7);
+        src.linesize[2] = -(cw + 7);
+        std::vector<u8> expected(pitch * rows * 3 / 2 + 16, 0xee), actual = expected;
+        const auto capacity = actual.size() - 16;
+        CHECK(Libraries::Videodec::CopyNV12Data(expected.data(), capacity, ref.frame));
+        CHECK(!Libraries::Videodec::CopyNV12Data(actual.data(), capacity - 1, src));
+        CHECK(Libraries::Videodec::CopyNV12Data(actual.data(), capacity, src));
+        CHECK(actual == expected);
+        src.data[2] = nullptr;
+        CHECK(!Libraries::Videodec::CopyNV12Data(actual.data(), capacity, src));
+    }
+}
+
 void TestCopyRejectsSmallBuffer() {
     Planes planes(64, 16, 64, 64);
     std::vector<u8> out(64 * 16 * 3 / 2);
@@ -101,6 +132,7 @@ int main() {
     TestCopyPadsAndReplicates();
     TestCopyWithPaddedSource();
     TestCopyRejectsSmallBuffer();
+    TestDirectPlanar();
     std::printf("%s (%d checks, %d failures)\n", failures ? "FAILED" : "OK", checks, failures);
     return failures != 0;
 }

@@ -273,6 +273,32 @@ static void load_button_maps(void) {
 static void key_axis(uint8_t *axis, bool negative, bool positive) {
     if (negative || positive) *axis=(uint8_t)(128-(negative ? 128 : 0)+(positive ? 127 : 0));
 }
+
+/* SDL can pump both edges between two guest frames. Keep each press for one
+ * read, even if the key has already been released. Held keys still use SDL.
+ * The event thread must never wait for the pad/gamepad lock. */
+static uint64_t pending_keys[(SDL_SCANCODE_COUNT+63)/64];
+static uint64_t pending_until;
+void runtime_pad_key_down(int code) {
+    if (code==SDL_SCANCODE_UNKNOWN) {
+        for (size_t i=0;i<sizeof(pending_keys)/sizeof(*pending_keys);++i)
+            __atomic_store_n(&pending_keys[i],0,__ATOMIC_RELAXED);
+    } else if (code>0 && code<SDL_SCANCODE_COUNT) {
+        __atomic_store_n(&pending_until,now_us()+250000,__ATOMIC_RELAXED);
+        __atomic_fetch_or(&pending_keys[code/64],UINT64_C(1)<<(code%64),__ATOMIC_RELEASE);
+    }
+}
+static void sample_keyboard(bool *snapshot, uint64_t now) {
+    int count=0;
+    const bool *held=SDL_WasInit(SDL_INIT_VIDEO) ? SDL_GetKeyboardState(&count) : NULL;
+    if (held && count>0) memcpy(snapshot,held,(count<SDL_SCANCODE_COUNT ? count : SDL_SCANCODE_COUNT)*sizeof(bool));
+    for (size_t i=0;i<sizeof(pending_keys)/sizeof(*pending_keys);++i) {
+        if (!__atomic_load_n(&pending_keys[i],__ATOMIC_RELAXED)) continue;
+        uint64_t bits=__atomic_exchange_n(&pending_keys[i],0,__ATOMIC_ACQUIRE);
+        if (now>__atomic_load_n(&pending_until,__ATOMIC_RELAXED)) continue;
+        for (;bits;bits&=bits-1) snapshot[i*64+__builtin_ctzll(bits)]=true;
+    }
+}
 /* Player 1 is always connected: the keyboard stands in for a missing gamepad. */
 static bool slot_connected(int slot) { return slot==0 || slots[slot].gamepad; }
 static void sample_host(int slot, PadData *d) {
@@ -284,8 +310,10 @@ static void sample_host(int slot, PadData *d) {
     SDL_Gamepad *g=slots[slot].gamepad;
     d->connected=slot_connected(slot);
     d->connected_count=slots[slot].connected_count ? slots[slot].connected_count : d->connected;
-    if (cfbgpu_ui_captures_input()) return; /* game dialog open: neutral input */
-    const bool *k=slot==0 && SDL_WasInit(SDL_INIT_VIDEO) ? SDL_GetKeyboardState(NULL) : NULL;
+    if (cfbgpu_ui_captures_input()) {
+        if (!slot) runtime_pad_key_down(SDL_SCANCODE_UNKNOWN);
+        return;
+    }
     load_button_maps();
     if (g) {
         for (size_t i=0;i<pad_map.count;++i)
@@ -314,13 +342,18 @@ static void sample_host(int slot, PadData *d) {
     }
     /* The keyboard works with or without a gamepad: its buttons add to the pad's, and a stick
      * follows the keys only while one of them is held. */
-    if (!k) return;
-    for (size_t i=0;i<key_map.count;++i) if (k[key_map.entries[i].source]) d->buttons|=key_map.entries[i].ps;
+    if (slot) return;
+    bool k[SDL_SCANCODE_COUNT]={0};
+    sample_keyboard(k,d->timestamp);
+    uint32_t keyboard_buttons=0;
+    for (size_t i=0;i<key_map.count;++i)
+        if (k[key_map.entries[i].source]) keyboard_buttons|=key_map.entries[i].ps;
+    d->buttons|=keyboard_buttons;
     if (k[keys.scancode[CFB_KEY_TOUCHPAD_LEFT]]) touch_click(d,0);
     if ((d->buttons & BTN_TOUCHPAD) && !d->touch_count) touch_click(d,0); /* a remapped touchpad key */
     if (k[keys.scancode[CFB_KEY_TOUCHPAD_RIGHT]]) touch_click(d,1);
-    if (d->buttons & BTN_L2) d->l2=255;
-    if (d->buttons & BTN_R2) d->r2=255;
+    if (keyboard_buttons & BTN_L2) d->l2=255;
+    if (keyboard_buttons & BTN_R2) d->r2=255;
     key_axis(&d->left_x,k[keys.scancode[CFB_KEY_LEFT_STICK_LEFT]],k[keys.scancode[CFB_KEY_LEFT_STICK_RIGHT]]);
     key_axis(&d->left_y,k[keys.scancode[CFB_KEY_LEFT_STICK_UP]],k[keys.scancode[CFB_KEY_LEFT_STICK_DOWN]]);
     key_axis(&d->right_x,k[keys.scancode[CFB_KEY_RIGHT_STICK_LEFT]],k[keys.scancode[CFB_KEY_RIGHT_STICK_RIGHT]]);

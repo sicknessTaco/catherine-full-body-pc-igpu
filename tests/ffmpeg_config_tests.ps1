@@ -35,10 +35,12 @@ foreach ($required in '--disable-everything', '--disable-autodetect', '--disable
     '--disable-avfilter', '--disable-avformat', '--disable-swresample', '--enable-shared', '--disable-static', '--enable-decoder=h264,hevc') {
     Check ($options -contains $required) "the configuration has $required"
 }
+$hwaccels = '--enable-hwaccel=h264_d3d11va,h264_d3d11va2,hevc_d3d11va,hevc_d3d11va2'
+Check (($options -contains '--enable-d3d11va') -and ($options -contains $hwaccels)) 'Windows enables D3D11VA for both movie codecs'
 foreach ($option in $options) {
     Check ($option -notmatch '^--enable-(gpl|nonfree|version3|libx26[45]|libfdk|openssl|gnutls|mediafoundation)') "the configuration has no $option"
     if ($option -match '^--enable-(decoder|encoder|parser|demuxer|muxer|protocol|bsf|hwaccel)=') {
-        Check ($option -eq '--enable-decoder=h264,hevc') "only the H.264 and HEVC decoders are enabled ($option)"
+        Check ($option -in @('--enable-decoder=h264,hevc', $hwaccels)) "only H.264 and HEVC with D3D11VA are enabled ($option)"
     }
 }
 

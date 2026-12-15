@@ -17,6 +17,7 @@ namespace Vulkan {
 
 class Instance;
 class Scheduler;
+class Semaphore;
 
 class Swapchain {
 public:
@@ -39,6 +40,10 @@ public:
 
     /// Acquires the next image in the swapchain.
     bool AcquireNextImage();
+
+    void TrackAcquireWait(Semaphore* timeline, u64 tick) {
+        acquire_waits[frame_index] = {timeline, tick};
+    }
 
     /// Presents the current image and move to the next one
     bool Present(bool* usable = nullptr);
@@ -140,6 +145,12 @@ private:
     vk::CompositeAlphaFlagBitsKHR composite_alpha;
     std::vector<vk::Image> images;
     std::vector<vk::ImageView> images_view;
+    struct AcquireWait {
+        Semaphore* timeline{};
+        u64 tick{};
+    };
+    std::vector<AcquireWait> acquire_waits;
+    vk::UniqueFence acquire_fence;
     std::vector<vk::Semaphore> image_acquired;
     std::vector<vk::Semaphore> present_ready;
     u32 width = 0;

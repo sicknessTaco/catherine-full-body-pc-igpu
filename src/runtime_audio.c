@@ -3,7 +3,8 @@
  * reads 256-frame slots out of its mixer's 512-frame ring, and returning in
  * bursts (whenever the device pulls a quantum) lets it overtake the mixer and
  * play stale halves - a click every 10.7 ms. The lowest SDL queue level of
- * each window is steered to two buffers (silence prefill on underrun, ±3%
+ * each window is steered to two buffers (eight for short periods on small CPUs,
+ * silence prefill on underrun, ±3%
  * cadence corrections), which also absorbs device clock drift. Without an audio device (headless runs, CFB_AUDIO=none)
  * ports only follow the clock. */
 #define _GNU_SOURCE
@@ -34,7 +35,7 @@ typedef struct {
     int32_t volume[8];
     SDL_AudioStream *stream;
     uint64_t next_deadline_ns; /* next return of sceAudioOutOutput */
-    int64_t adjust_ns; int window_min, window_count; /* queue level control */
+    int64_t adjust_ns; int window_min, window_count, reserve; /* queue level control */
     uint64_t last_output_us;
     pthread_mutex_t lock;
     FILE *dump;                     /* CFB_AUDIO_DUMP: raw converted PCM per port */
@@ -134,6 +135,9 @@ static ABI int32_t audio_open(int32_t user, int32_t type, int32_t index, uint32_
     pthread_mutex_init(&p->lock,NULL);
     p->used=1; p->type=type; p->channels=channels[format]; p->is_float=format>=3 && format!=6;
     p->sample_bytes=p->is_float ? 4 : 2; p->frames=(int)length; p->std_layout=format>=6;
+    /* At 256 samples a 10.7 ms reserve can disappear in one delayed WASAPI wake-up.
+       Allow 42.7 ms on small CPUs to cover measured 35-40 ms scheduler gaps. */
+    p->reserve=p->frames<=256 && SDL_GetNumLogicalCPUCores()<=4 ? 8 : 2;
     for (int c=0;c<8;++c) p->volume[c]=VOLUME_0DB;
     if (sdl_audio()) {
         SDL_AudioSpec device; int device_frames;
@@ -214,25 +218,28 @@ static int32_t output_port(int32_t handle, const void *data, int pace) {
         }
         if (pace) {
             uint64_t now=now_ns();
-            if (!p->next_deadline_ns || now>p->next_deadline_ns+8*period) p->next_deadline_ns=now; /* start or stall: restart cadence */
+            if (!p->next_deadline_ns || now>=p->next_deadline_ns+period) p->next_deadline_ns=now; /* avoid catch-up bursts */
             else sleep_until(p->next_deadline_ns);
             p->next_deadline_ns+=period;
         }
         if (p->stream) {
             /* The device drains the queue in quanta (21 ms on PipeWire), so the level
                is a sawtooth: its minimum over ~32 buffers is what gets controlled. */
-            int low=2*(int)bytes, queued=SDL_GetAudioStreamQueued(p->stream);
-            if (queued<(int)bytes) {
-                static const unsigned char silence[2048*8*4];
-                SDL_PutAudioStreamData(p->stream,silence,low-queued<(int)bytes ? low-queued : (int)bytes);
-                queued=low;
+            int low=p->reserve*(int)bytes, queued=SDL_GetAudioStreamQueued(p->stream);
+            if (queued<0) queued=0;
+            if (!queued) {
+                /* Prime on start or starvation. Never insert gaps into queued audio. */
+                static const unsigned char silence[2*2048*8*4];
+                if (SDL_PutAudioStreamData(p->stream,silence,low)) queued=low;
+                p->window_count=0;
+                p->adjust_ns=0;
             }
             if (!p->window_count || queued<p->window_min) p->window_min=queued;
             if (++p->window_count==32) {
                 p->adjust_ns=p->window_min>low+2*(int)bytes ? (int64_t)(period/32) : p->window_min<low ? -(int64_t)(period/32) : 0;
                 p->window_count=0;
             }
-            p->next_deadline_ns+=(uint64_t)p->adjust_ns;
+            if (pace) p->next_deadline_ns+=(uint64_t)p->adjust_ns;
             SDL_PutAudioStreamData(p->stream,converted,(int)bytes);
         }
         ++buffers_out;

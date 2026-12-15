@@ -25,6 +25,7 @@ static constexpr u32 MaxShaderStages = static_cast<u32>(Shader::SwStage::NumLogi
 static constexpr u32 MaxVertexBufferCount = 32;
 
 class Instance;
+bool UseStaticVertexStride(const Instance& instance);
 class Scheduler;
 class DescriptorHeap;
 
@@ -58,6 +59,10 @@ struct GraphicsPipelineKey {
         AmdGpu::ProvokingVtxLast provoking_vtx_last : 1;
         u32 depth_clip_enable : 1;
     };
+
+    // Derived from the serialized vertex bindings. Keep the previous disk
+    // layout (including its tail padding) so shader caches remain usable.
+    alignas(u64) std::array<u16, MaxVertexBufferCount> vertex_strides;
 
     GraphicsPipelineKey() {
         std::memset(this, 0, sizeof(*this));

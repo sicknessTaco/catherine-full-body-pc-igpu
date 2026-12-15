@@ -17,7 +17,7 @@
 #include "cfb_frame_report.h"
 #include "cfb_native_context.h"
 #include "cfb_overlay.h"
-#include "cfb_frame_report.h"
+#include "cfb_threads.h"
 #include "cfb_settings.h"
 #include "cfb_graphics.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
@@ -137,7 +137,6 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
                EmulatorSettings.IsVkCrashDiagnosticEnabled()},
       draw_scheduler{instance, true},
       present_scheduler{instance, false, Common::GpuTrace::Timeline::Present},
-      flip_scheduler{instance, false, Common::GpuTrace::Timeline::Flip},
       swapchain{instance, window}, runtime{instance, draw_scheduler},
       rasterizer{std::make_unique<Rasterizer>(instance, draw_scheduler, runtime, liverpool)},
       texture_cache{rasterizer->GetTextureCache()} {
@@ -168,8 +167,16 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
 
     // Without pipeline binaries the cached pipelines load while the game runs (a corner note shows
     // the progress); when that cannot start, a loading screen shows the warm-up instead of a black window.
-    if (rasterizer->GetPipelineCache().StartBackgroundWarmUp()) {
+    // On four-thread Intel systems the compiler competes with the movie decoder
+    // and audio mixer. Finish known pipelines on the loading screen, never skip a draw.
+    const bool preload = instance.IsIntegrated() &&
+                         instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows &&
+                         CfbThreads::Available() <= 4;
+    if (!preload && rasterizer->GetPipelineCache().StartBackgroundWarmUp()) {
         return;
+    }
+    if (preload) {
+        std::printf("Intel integrated GPU: warming cached pipelines before playback\n");
     }
     CfbOverlay::SetLoading(true, 0, 0);
     PresentLoadingFrame();
@@ -191,16 +198,14 @@ Presenter::~Presenter() {
 
     draw_scheduler.Finish();
     present_scheduler.Finish();
-    flip_scheduler.Finish();
     Check(draw_scheduler.CommandBuffer().reset());
     Check(present_scheduler.CommandBuffer().reset());
-    Check(flip_scheduler.CommandBuffer().reset());
     CfbOverlay::Shutdown();
 
     const vk::Device device = instance.GetDevice();
     for (auto& frame : present_frames) {
-        vmaDestroyImage(instance.GetAllocator(), frame.image, frame.allocation);
         device.destroyImageView(frame.image_view);
+        vmaDestroyImage(instance.GetAllocator(), frame.image, frame.allocation);
         device.destroyFence(frame.present_done);
     }
 }
@@ -295,38 +300,8 @@ Frame* Presenter::PrepareLastFrame() {
 
     WaitFrameFence(frame, "frmfence");
 
-    auto& scheduler = flip_scheduler;
-    scheduler.EndRendering();
-    const auto cmdbuf = scheduler.CommandBuffer();
-
-    const auto frame_subresources = vk::ImageSubresourceRange{
-        .aspectMask = vk::ImageAspectFlagBits::eColor,
-        .baseMipLevel = 0,
-        .levelCount = 1,
-        .baseArrayLayer = 0,
-        .layerCount = VK_REMAINING_ARRAY_LAYERS,
-    };
-
-    const auto pre_barrier =
-        vk::ImageMemoryBarrier2{.srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                                .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentRead,
-                                .dstStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                                .dstAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
-                                .oldLayout = vk::ImageLayout::eGeneral,
-                                .newLayout = vk::ImageLayout::eGeneral,
-                                .image = frame->image,
-                                .subresourceRange{frame_subresources}};
-
-    cmdbuf.pipelineBarrier2(vk::DependencyInfo{
-        .imageMemoryBarrierCount = 1,
-        .pImageMemoryBarriers = &pre_barrier,
-    });
-
-    // Flush frame creation commands.
-    frame->ready_semaphore = scheduler.GetWorkSemaphore()->Handle();
-    frame->ready_tick = scheduler.CurrentTick();
-    SubmitInfo info{};
-    scheduler.Flush(info);
+    // Present restores GENERAL. Keep the original producer timeline for a repeat,
+    // including when the first present was skipped during a resize.
     return frame;
 }
 
@@ -353,7 +328,12 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     const auto image_id = texture_cache.FindImage(desc);
     texture_cache.UpdateImage(image_id);
 
-    Frame* frame = GetRenderFrame();
+    auto& image = texture_cache.GetImage(image_id);
+    const vk::Extent2D image_size{image.info.size.width, image.info.size.height};
+    const auto& graphics = CfbSettings::Get();
+    fsr_settings.enable = graphics.fsr1;
+    fsr_settings.use_rcas = graphics.rcas;
+    Frame* frame = GetRenderFrame(image_size);
 
     const auto frame_subresources = vk::ImageSubresourceRange{
         .aspectMask = vk::ImageAspectFlagBits::eColor,
@@ -386,16 +366,18 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     // Exclude alpha from output frame to avoid blending with UI.
     view_info.mapping.a = vk::ComponentSwizzle::eOne;
 
-    auto& image = texture_cache.GetImage(image_id);
     vk::ImageView image_view = *image.FindView(view_info).image_view;
-    const vk::Extent2D image_size{image.info.size.width, image.info.size.height};
+    // Without SMAA, FSR/RCAS may sample the source directly in a compute shader.
+    auto stages = vk::PipelineStageFlags2{vk::PipelineStageFlagBits2::eFragmentShader};
+    if (fsr_settings.enable || fsr_settings.use_rcas) {
+        stages |= vk::PipelineStageFlagBits2::eComputeShader;
+    }
     runtime.Transit(&image, vk::ImageLayout::eShaderReadOnlyOptimal,
-                    vk::PipelineStageFlagBits2::eFragmentShader, vk::AccessFlagBits2::eShaderRead);
+                    stages, vk::AccessFlagBits2::eShaderRead);
     runtime.FlushBarriers();
     expected_ratio = static_cast<float>(image_size.width) / static_cast<float>(image_size.height);
 
     // SMAA, FSR 1, RCAS and its strength follow the settings every frame.
-    const auto& graphics = CfbSettings::Get();
     // Vulkan has no sRGB variant of the 10-bit format, so an A2R10G10B10Srgb buffer reaches
     // the post process pass still sRGB encoded and has to be decoded there instead.
     pp_settings.srgb_input =
@@ -403,24 +385,24 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     if (graphics.smaa) {
         image_view = smaa_pass.Render(cmdbuf, draw_scheduler, image_view, image_size, !pp_settings.srgb_input);
     }
-    fsr_settings.enable = graphics.fsr1;
-    fsr_settings.use_rcas = graphics.rcas;
     fsr_settings.rcas_attenuation = CfbGraphics::RcasAttenuation(graphics.rcas_strength);
     CfbSettings::Get().image_width = int(image_size.width);
     CfbSettings::Get().image_height = int(image_size.height);
-    CfbSettings::Get().window_width = int(frame->width);
-    CfbSettings::Get().window_height = int(frame->height);
+    const u64 window_size = expected_frame_size.load(std::memory_order_relaxed);
+    CfbSettings::Get().window_width = int(u32(window_size));
+    CfbSettings::Get().window_height = int(window_size >> 32);
     CfbSettings::Get().rcas_applied =
         fsr_settings.use_rcas &&
         CfbGraphics::FsrPassRuns(fsr_settings.enable, true, int(image_size.width), int(image_size.height),
                                   int(frame->width), int(frame->height));
     image_view = fsr_pass.Render(cmdbuf, image_view, image_size, {frame->width, frame->height},
-                                 fsr_settings, frame->is_hdr);
+                                 fsr_settings, frame->is_hdr, frame->id);
 
     pp_pass.Render(cmdbuf, image_view, image_size, *frame, pp_settings);
 
     // Flush frame creation commands.
-    frame->ready_semaphore = draw_scheduler.GetWorkSemaphore()->Handle();
+    frame->producer = draw_scheduler.GetWorkSemaphore();
+    frame->unpresented = true;
     frame->ready_tick = draw_scheduler.CurrentTick();
     if (completion_label) {
         CfbGpuEngineSample engine{};
@@ -469,8 +451,8 @@ Frame* Presenter::PrepareBlankFrame(bool present_thread) {
     const auto post_barrier = vk::ImageMemoryBarrier2{
         .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
         .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
-        .dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
-        .dstAccessMask = vk::AccessFlagBits2::eShaderRead,
+        .dstStageMask = vk::PipelineStageFlagBits2::eTransfer,
+        .dstAccessMask = vk::AccessFlagBits2::eTransferRead,
         .oldLayout = vk::ImageLayout::eColorAttachmentOptimal,
         .newLayout = vk::ImageLayout::eGeneral,
         .image = frame->image,
@@ -507,7 +489,8 @@ Frame* Presenter::PrepareBlankFrame(bool present_thread) {
     });
 
     // Flush frame creation commands.
-    frame->ready_semaphore = scheduler.GetWorkSemaphore()->Handle();
+    frame->producer = scheduler.GetWorkSemaphore();
+    frame->unpresented = true;
     frame->ready_tick = scheduler.CurrentTick();
     SubmitInfo info{};
     scheduler.Flush(info);
@@ -552,7 +535,8 @@ void Presenter::PresentLoadingFrame() {
                            vk::ClearColorValue{std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f}},
                            range);
     barrier(vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eColorAttachmentOptimal,
-            vk::AccessFlagBits::eTransferWrite, vk::AccessFlagBits::eColorAttachmentWrite);
+            vk::AccessFlagBits::eTransferWrite,
+            vk::AccessFlagBits::eColorAttachmentRead | vk::AccessFlagBits::eColorAttachmentWrite);
     CfbOverlay::ClearGameViewport();
     if (CfbOverlay::Visible()) {
         CfbOverlay::Render(cmdbuf, swapchain.ImageView(), extent, present_scheduler);
@@ -560,6 +544,7 @@ void Presenter::PresentLoadingFrame() {
     barrier(vk::ImageLayout::eColorAttachmentOptimal, vk::ImageLayout::ePresentSrcKHR,
             vk::AccessFlagBits::eColorAttachmentWrite, {});
     SubmitInfo info{};
+    swapchain.TrackAcquireWait(present_scheduler.GetWorkSemaphore(), present_scheduler.CurrentTick());
     info.AddWait(swapchain.GetImageAcquiredSemaphore());
     info.AddSignal(swapchain.GetPresentReadySemaphore());
     present_scheduler.Flush(info);
@@ -730,11 +715,14 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
     // Flush vulkan commands.
 
     SubmitInfo info{};
+    swapchain.TrackAcquireWait(present_scheduler.GetWorkSemaphore(), present_scheduler.CurrentTick());
     info.AddWait(swapchain.GetImageAcquiredSemaphore());
-    info.AddWait(frame->ready_semaphore, frame->ready_tick);
+    info.AddWait(frame->producer->Handle(), frame->ready_tick);
     info.AddSignal(swapchain.GetPresentReadySemaphore());
     info.AddSignal(frame->present_done);
     scheduler.Flush(info);
+
+    frame->unpresented = false;
 
     // A recreation the present asks for happens before the next acquire (StartFrame).
     {
@@ -759,7 +747,7 @@ void Presenter::DropFrame(Frame* frame) {
     free_cv.notify_one();
 }
 
-Frame* Presenter::GetRenderFrame() {
+Frame* Presenter::GetRenderFrame(vk::Extent2D source) {
     // Wait for free presentation frames
     Frame* frame;
     {
@@ -770,13 +758,31 @@ Frame* Presenter::GetRenderFrame() {
         // Take the frame from the queue
         frame = free_queue.front();
         free_queue.pop_front();
+        if (frame == last_submit_frame) {
+            last_submit_frame = nullptr;
+        }
     }
 
     // Wait for the presentation to be finished so all frame resources are free
     WaitFrameFence(frame, "prsfence");
+    // Dropped/skipped frames have no present submission to wait on the producer.
+    // Retire its writes before a resize can destroy the image or a new draw can reuse it.
+    if (frame->unpresented) {
+        frame->producer->Wait(frame->ready_tick);
+        frame->unpresented = false;
+    }
 
     const u64 expected_size = expected_frame_size.load(std::memory_order_relaxed);
-    const u32 expected_width = u32(expected_size), expected_height = u32(expected_size >> 32);
+    u32 expected_width = u32(expected_size), expected_height = u32(expected_size >> 32);
+    // On Intel UMA avoid a display-sized intermediate for plain SDR upscaling.
+    // The final linear blit scales the gamma-corrected frame, the overlay stays native.
+    if (source.width && source.height && source.width < expected_width &&
+        source.height < expected_height && !swapchain.GetHDR() &&
+        !fsr_settings.enable && !fsr_settings.use_rcas && instance.IsIntegrated() &&
+        instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows) {
+        expected_width = source.width;
+        expected_height = source.height;
+    }
     if (frame->width != expected_width || frame->height != expected_height ||
         frame->is_hdr != swapchain.GetHDR()) {
         RecreateFrame(frame, expected_width, expected_height);

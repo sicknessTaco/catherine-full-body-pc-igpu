@@ -676,6 +676,7 @@ static void source_tests(void) {
 
 /* Defaults with no user file: layout, sticks, triggers, vibration and the keyboard's player 1. */
 static void default_input_tests(void) {
+    extern void runtime_pad_key_down(int code);
     disable_physical_joysticks();
     runtime_pad_set_settings("");
     runtime_pad_set_log_sink(log_sink);
@@ -685,6 +686,20 @@ static void default_input_tests(void) {
     State s=read_state(p1);
     CHECK(s.connected==1 && s.buttons==0 && s.lx==128 && s.ly==128 && s.l2==0);
     CHECK(read_state(p2).connected==0);
+
+    runtime_pad_key_down(SDL_SCANCODE_SPACE);
+    runtime_pad_key_down(SDL_SCANCODE_W);
+    runtime_pad_key_down(SDL_SCANCODE_K);
+    CHECK(read_state(p2).buttons==0);
+    s=read_state(p1);
+    CHECK(s.buttons==(BTN_CROSS|0x40u) && s.ly==0);
+    s=read_state(p1);
+    CHECK(s.buttons==0 && s.ly==128);
+    runtime_pad_key_down(SDL_SCANCODE_RETURN);
+    CHECK(read_state(p1).buttons==BTN_OPTIONS);
+    runtime_pad_key_down(SDL_SCANCODE_LSHIFT);
+    runtime_pad_key_down(SDL_SCANCODE_UNKNOWN);
+    CHECK(read_state(p1).buttons==0);
 
     Virtual v=attach_gamepad(1);
     scan_for(400,p1);

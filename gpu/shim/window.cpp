@@ -19,6 +19,7 @@
 #include "cfb_title.h"
 
 extern "C" void runtime_log_flush(void);
+extern "C" __attribute__((weak)) void runtime_pad_key_down(int scancode);
 // Weak: the video core is also linked into tests without the runtime.
 extern "C" __attribute__((weak)) int runtime_savedata_active_mounts(void);
 
@@ -382,6 +383,9 @@ bool WindowSDL::PollEvents() {
             cursor.ControllerActivity();
         }
         switch (event.type) {
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            if (runtime_pad_key_down) runtime_pad_key_down(SDL_SCANCODE_UNKNOWN);
+            break;
         case SDL_EVENT_MOUSE_MOTION: {
             float desktop_x = 0, desktop_y = 0;
             SDL_GetGlobalMouseState(&desktop_x, &desktop_y);
@@ -406,6 +410,8 @@ bool WindowSDL::PollEvents() {
             if (window_shortcut && !event.key.repeat) {
                 ToggleBorderless();
             } else if (CfbCursor::IsGameplayKey(event.key.repeat, host_shortcut) && !ui) {
+                if (runtime_pad_key_down && !event.key.repeat)
+                    runtime_pad_key_down(event.key.scancode);
                 cursor.KeyboardActivity();
             }
             break;

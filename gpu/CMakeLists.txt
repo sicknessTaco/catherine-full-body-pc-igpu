@@ -136,6 +136,10 @@ target_link_libraries(cfbgpu PUBLIC Vulkan::Headers Vulkan::Vulkan fmt::fmt Boos
 if (WIN32)
     # NOMINMAX/WIN32_LEAN_AND_MEAN keep <windows.h> out of the way of std::min/max and the Vulkan/SDL headers.
     target_compile_definitions(cfbgpu PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+    # These two files use MapViewOfFile3/CreateFileMapping2, gated by the SDK target.
+    set_source_files_properties(shadps4/common/io_file.cpp shim/cfb_dual_code.cpp PROPERTIES
+        COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00;NTDDI_VERSION=0x0A000007"
+        SKIP_PRECOMPILE_HEADERS ON)
     target_compile_options(cfbgpu PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/shim/cfb_win_compat.h)
     target_link_libraries(cfbgpu PUBLIC ws2_32 bcrypt ntdll synchronization winmm onecore)
 else()

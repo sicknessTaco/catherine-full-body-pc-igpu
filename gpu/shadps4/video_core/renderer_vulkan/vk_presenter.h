@@ -34,8 +34,9 @@ struct Frame {
     vk::Image image;
     vk::ImageView image_view;
     vk::Fence present_done;
-    vk::Semaphore ready_semaphore;
-    u64 ready_tick;
+    Semaphore* producer{};
+    u64 ready_tick{};
+    bool unpresented{};
     bool is_hdr{false};
     u8 id{};
 
@@ -107,7 +108,7 @@ public:
     Frame* PrepareLastFrame();
 
 private:
-    Frame* GetRenderFrame();
+    Frame* GetRenderFrame(vk::Extent2D source = {});
     void WaitFrameFence(Frame* frame, const char* site);
 
     void RecreateFrame(Frame* frame, u32 width, u32 height);
@@ -131,7 +132,6 @@ private:
     Scheduler draw_scheduler;
     u64 previous_frame_tick{}; ///< PrepareFrame's bound: one frame ahead of the GPU
     Scheduler present_scheduler;
-    Scheduler flip_scheduler;
     Swapchain swapchain;
     CfbPresent::PresentGate present_gate; ///< swap thread
     Runtime runtime;

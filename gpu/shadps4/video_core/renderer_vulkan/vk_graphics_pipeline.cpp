@@ -21,6 +21,13 @@
 
 namespace Vulkan {
 
+bool UseStaticVertexStride(const Instance& instance) {
+    // Keep format and stride together on Intel Windows iGPUs, including
+    // draws that reuse a shader with differently interleaved attributes.
+    return instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows &&
+           instance.IsIntegrated() && !instance.IsVertexInputDynamicState();
+}
+
 using Shader::Backend::SPIRV::AuxShaderType;
 
 // cfb: where pipeline construction time goes (reported when the background warm-up ends).
@@ -173,7 +180,7 @@ GraphicsPipeline::GraphicsPipeline(
     }
     if (instance.IsVertexInputDynamicState()) {
         dynamic_states.push_back(vk::DynamicState::eVertexInputEXT);
-    } else if (!sdata.vertex_bindings.empty()) {
+    } else if (!sdata.vertex_bindings.empty() && !UseStaticVertexStride(instance)) {
         dynamic_states.push_back(vk::DynamicState::eVertexInputBindingStride);
     }
 

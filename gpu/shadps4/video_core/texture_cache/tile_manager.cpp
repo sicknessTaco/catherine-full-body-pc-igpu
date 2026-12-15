@@ -72,11 +72,14 @@ TileManager::TileManager(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
     desc_layout = std::move(desc_layout_result.value);
 
     const vk::DescriptorSetLayout set_layout = *desc_layout;
+    const vk::PushConstantRange offset_range{
+        .stageFlags = vk::ShaderStageFlagBits::eCompute, .offset = 0, .size = sizeof(u32),
+    };
     const vk::PipelineLayoutCreateInfo layout_info = {
         .setLayoutCount = 1U,
         .pSetLayouts = &set_layout,
-        .pushConstantRangeCount = 0U,
-        .pPushConstantRanges = nullptr,
+        .pushConstantRangeCount = 1U,
+        .pPushConstantRanges = &offset_range,
     };
     auto [layout_result, layout] = device.createPipelineLayoutUnique(layout_info);
     ASSERT_MSG(layout_result == vk::Result::eSuccess, "Failed to create pipeline layout: {}",
@@ -180,7 +183,6 @@ vk::Pipeline TileManager::GetTilingPipeline(const ImageInfo& info, bool is_tiler
         .pSpecializationInfo = &specialization,
     };
     const vk::ComputePipelineCreateInfo compute_pipeline_ci = {
-        .flags = vk::PipelineCreateFlagBits::eDispatchBase,
         .stage = shader_ci,
         .layout = *pl_layout,
     };
@@ -198,8 +200,8 @@ vk::Pipeline TileManager::GetTilingPipeline(const ImageInfo& info, bool is_tiler
 void TileManager::RecordTilingDispatch(vk::Pipeline pipeline, const vk::DescriptorBufferInfo& tiled,
                                        const vk::DescriptorBufferInfo& linear,
                                        const vk::DescriptorBufferInfo& params, u32 dim_x) {
-    // Large images need more groups than a dispatch may have along X (65535 on some drivers):
-    // the work is split with dispatchBase, which keeps gl_GlobalInvocationID unchanged.
+    // Both baseGroupX and baseGroupX + groupCountX must fit the device limit.
+    // Start each chunk at zero and add its logical offset inside the shader.
     const u32 max_x = instance.GetMaxComputeWorkGroupCountX();
     scheduler.Record([pipeline, layout = *pl_layout, tiled, linear, params, dim_x,
                       max_x](vk::CommandBuffer cmdbuf) {
@@ -225,12 +227,11 @@ void TileManager::RecordTilingDispatch(vk::Pipeline pipeline, const vk::Descript
             },
         }};
         cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, layout, 0, set_writes);
-        if (dim_x <= max_x) {
-            cmdbuf.dispatch(dim_x, 1, 1);
-            return;
-        }
-        for (u32 first = 0; first < dim_x; first += max_x) {
-            cmdbuf.dispatchBase(first, 0, 0, std::min(max_x, dim_x - first), 1, 1);
+        for (u32 first = 0; first < dim_x;) {
+            const u32 count = std::min(max_x, dim_x - first);
+            cmdbuf.pushConstants(layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(first), &first);
+            cmdbuf.dispatch(count, 1, 1);
+            first += count;
         }
     });
 }

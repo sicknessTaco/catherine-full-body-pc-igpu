@@ -9,7 +9,7 @@ struct AVFrame;
 
 namespace Libraries::Videodec {
 
-// Writes src as NV12 with a 64-byte pitch and a 16-aligned height; false if it does not fit max_size.
+// Writes NV12 or planar YUV420P as NV12 with 64-byte aligned pitch and 16-aligned height.
 bool CopyNV12Data(u8* dst, u64 max_size, const AVFrame& src);
 
 } // namespace Libraries::Videodec

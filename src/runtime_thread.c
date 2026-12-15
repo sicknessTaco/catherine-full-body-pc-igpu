@@ -484,6 +484,13 @@ static void *host_start(void *p) {
     GuestThread *t=p;
     attach(t);
     set_host_name(t->name);
+#ifdef _WIN32
+    // The 256-sample mixer has a 5.3 ms deadline. Keep it ahead of ordinary
+    // guest workers without changing process priority or using real-time scheduling.
+    if (!strcmp(t->name, "CRI Audio Output")) {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
+#endif
     scrub_stack();
     if (!exit_setjmp(t)) t->result=t->entry(t->argument);
     runtime_thread_keys_cleanup();

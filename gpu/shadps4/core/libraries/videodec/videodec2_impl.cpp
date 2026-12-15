@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <atomic>
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
 #include <cstdio>
 
 #include "common/alignment.h"
@@ -11,6 +15,10 @@
 #include "video_utils.h"
 #include "videodec2_impl.h"
 #include "videodec_error.h"
+
+extern "C" {
+#include <libavutil/hwcontext.h>
+}
 
 namespace {
 std::atomic<CfbVideoFrameObserver> g_frame_observer{nullptr};
@@ -23,6 +31,38 @@ extern "C" void cfb_videodec_set_frame_observer(CfbVideoFrameObserver observer) 
 namespace Libraries::Videodec2 {
 
 namespace {
+
+u64 MovieTimeUs() {
+    using namespace std::chrono;
+    return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+#ifdef _WIN32
+// Share the video device across clips. Each decoder owns a reference and its
+// own surface pool. FFmpeg serializes access to the immediate D3D11 context.
+struct VideoDevice {
+    AVBufferRef* ref{};
+    VideoDevice() {
+        if (av_hwdevice_ctx_create(&ref, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0) < 0) {
+            std::fprintf(stderr, "Movie: D3D11VA unavailable, using CPU decoding\n");
+        }
+    }
+    ~VideoDevice() { av_buffer_unref(&ref); }
+};
+
+AVBufferRef* MovieDevice(const AVCodec* codec) {
+    const char* choice = std::getenv("CFB_VIDEO_DECODER");
+    if (choice && std::strcmp(choice, "cpu") == 0) return nullptr;
+    for (int i = 0; const auto* config = avcodec_get_hw_config(codec, i); ++i) {
+        if (config->pix_fmt == AV_PIX_FMT_D3D11 &&
+            (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX)) {
+            static VideoDevice device;
+            return device.ref ? av_buffer_ref(device.ref) : nullptr;
+        }
+    }
+    return nullptr; // Also works with the original software-only FFmpeg libraries.
+}
+#endif
 
 struct OutputGeometry {
     u32 width;
@@ -38,6 +78,25 @@ OutputGeometry GeometryOf(const AVFrame& frame) {
     geometry.height = Common::AlignUp<u32>(frame.height, 16);
     geometry.size = (u64{geometry.pitch} * geometry.height * 3) / 2;
     return geometry;
+}
+
+// For an aligned NV12 movie the guest buffer already has exactly the layout
+// FFmpeg needs. Borrow it for the synchronous transfer only, without handing
+// FFmpeg ownership of the guest's frame or the following picture metadata.
+bool DownloadNV12(u8* dst, const OutputGeometry& geometry, const AVFrame& frame) {
+    AVFrame view{};
+    view.format = AV_PIX_FMT_NV12;
+    view.width = frame.width;
+    view.height = frame.height;
+    view.linesize[0] = view.linesize[1] = geometry.pitch;
+    view.data[0] = dst;
+    view.data[1] = dst + u64{geometry.pitch} * geometry.height;
+    view.extended_data = view.data;
+    view.buf[0] = av_buffer_create(dst, geometry.size, [](void*, u8*) {}, nullptr, 0);
+    if (!view.buf[0]) return false;
+    const int result = av_hwframe_transfer_data(&view, &frame, 0);
+    av_buffer_unref(&view.buf[0]);
+    return result >= 0;
 }
 
 void FillAvcPictureInfo(OrbisVideodec2AvcPictureInfo& info, const AVFrame& frame,
@@ -110,6 +169,11 @@ VdecDecoder::VdecDecoder(const OrbisVideodec2DecoderConfigInfo& config_info,
         return;
     }
     context->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
+#ifdef _WIN32
+    // FFmpeg's default format chooser falls back to software if this stream
+    // cannot use the device. Keep the original one-packet latency contract.
+    context->hw_device_ctx = MovieDevice(codec);
+#endif
 
     const int res = avcodec_open2(context.get(), codec, nullptr);
     if (res < 0) {
@@ -156,6 +220,8 @@ s32 VdecDecoder::Decode(const OrbisVideodec2InputData& input_data,
         return ORBIS_VIDEODEC2_ERROR_ACCESS_UNIT_SIZE;
     }
 
+    static const bool stats = std::getenv("CFB_VIDEO_STATS") != nullptr;
+    const u64 started = stats ? MovieTimeUs() : 0;
     AVPacketPtr packet{av_packet_alloc(), &ReleaseAVPacket};
     if (!packet) {
         LOG_ERROR(Lib_Vdec2, "Failed to allocate packet");
@@ -197,7 +263,27 @@ s32 VdecDecoder::Decode(const OrbisVideodec2InputData& input_data,
     if (frame->flags & AV_FRAME_FLAG_INTERLACED) {
         LOG_ERROR(Lib_Vdec2, "Interlaced video output is not supported.");
     }
-    return WriteOutput(std::move(frame), frame_buffer, output_info);
+    const auto result = WriteOutput(std::move(frame), frame_buffer, output_info);
+    if (stats && result == ORBIS_OK) {
+        const u64 now = MovieTimeUs();
+        const u64 cost = now - started;
+        const u64 gap = m_stats.previous_us ? now - m_stats.previous_us : 0;
+        m_stats.previous_us = now;
+        m_stats.elapsed_us += cost;
+        m_stats.peak_us = std::max(m_stats.peak_us, cost);
+        m_stats.longest_gap_us = std::max(m_stats.longest_gap_us, gap);
+        m_stats.over_budget += cost > 33333;
+        m_stats.gaps += gap > 50000;
+        if (++m_stats.frames == 120) {
+            std::fprintf(stderr, "Movie stats: 120 frames, decode+copy mean %.2f ms peak %.2f ms "
+                         "over33 %u, output gaps over50 %u longest %.2f ms\n",
+                         m_stats.elapsed_us / 120000.0, m_stats.peak_us / 1000.0, m_stats.over_budget,
+                         m_stats.gaps, m_stats.longest_gap_us / 1000.0);
+            m_stats = {};
+            m_stats.previous_us = now;
+        }
+    }
+    return result;
 }
 
 s32 VdecDecoder::Flush(OrbisVideodec2FrameBuffer& frame_buffer,
@@ -225,13 +311,36 @@ s32 VdecDecoder::Reset() {
         observer(this, nullptr, nullptr, 0, 0, 0, 0);
     }
     m_frame_queue = {};
+    m_stats = {};
     avcodec_flush_buffers(m_codec_context.get());
     return ORBIS_OK;
 }
 
 s32 VdecDecoder::WriteOutput(AVFramePtr frame, OrbisVideodec2FrameBuffer& frame_buffer,
                              OrbisVideodec2OutputInfo& output_info) {
-    if (frame->format != AV_PIX_FMT_NV12) {
+    const bool hardware = frame->format == AV_PIX_FMT_D3D11;
+    if (hardware) {
+        const auto* pool = frame->hw_frames_ctx
+            ? reinterpret_cast<const AVHWFramesContext*>(frame->hw_frames_ctx->data) : nullptr;
+        if (!pool) return ORBIS_VIDEODEC2_ERROR_API_FAIL;
+        if (pool->sw_format != AV_PIX_FMT_NV12 || pool->width != frame->width ||
+            pool->height != frame->height || frame->width % 64 || frame->height % 16) {
+            // Cropped, padded and high-bit-depth surfaces need the normal
+            // padding/conversion path. Retain PTS and attached guest data.
+            AVFramePtr cpu{av_frame_alloc(), &ReleaseAVFrame};
+            if (!cpu || av_hwframe_transfer_data(cpu.get(), frame.get(), 0) < 0 ||
+                av_frame_copy_props(cpu.get(), frame.get()) < 0) {
+                return ORBIS_VIDEODEC2_ERROR_API_FAIL;
+            }
+            frame = std::move(cpu);
+        }
+    }
+    const bool direct_download = frame->format == AV_PIX_FMT_D3D11;
+    if (frame->format == AV_PIX_FMT_YUV420P || hardware) {
+        // Preserve ConvertNV12Frame's metadata convention on the direct path.
+        if (frame->pkt_dts < 0) frame->pkt_dts = 0;
+    }
+    if (!direct_download && frame->format != AV_PIX_FMT_NV12 && frame->format != AV_PIX_FMT_YUV420P) {
         AVFramePtr nv12_frame = ConvertNV12Frame(*frame);
         if (!nv12_frame) {
             return ORBIS_VIDEODEC2_ERROR_API_FAIL;
@@ -244,11 +353,18 @@ s32 VdecDecoder::WriteOutput(AVFramePtr frame, OrbisVideodec2FrameBuffer& frame_
         is_avc ? sizeof(OrbisVideodec2AvcPictureInfo) : sizeof(OrbisVideodec2HevcPictureInfo);
     const OutputGeometry geometry = GeometryOf(*frame);
 
-    if (!frame_buffer.frame_buffer || frame_buffer.frame_buffer_size < geometry.size + info_size ||
-        !Videodec::CopyNV12Data(static_cast<u8*>(frame_buffer.frame_buffer),
-                                frame_buffer.frame_buffer_size - info_size, *frame)) {
+    auto* const pixels = static_cast<u8*>(frame_buffer.frame_buffer);
+    if (!pixels || frame_buffer.frame_buffer_size < geometry.size + info_size) {
         LOG_ERROR(Lib_Vdec2, "Frame buffer too small: {}x{} needs {:#x}, got {:#x}", frame->width,
                   frame->height, geometry.size + info_size, frame_buffer.frame_buffer_size);
+        return ORBIS_VIDEODEC2_ERROR_FRAME_BUFFER_SIZE;
+    }
+    if (direct_download) {
+        if (!DownloadNV12(pixels, geometry, *frame)) {
+            LOG_ERROR(Lib_Vdec2, "D3D11VA readback failed");
+            return ORBIS_VIDEODEC2_ERROR_API_FAIL;
+        }
+    } else if (!Videodec::CopyNV12Data(pixels, geometry.size, *frame)) {
         return ORBIS_VIDEODEC2_ERROR_FRAME_BUFFER_SIZE;
     }
     frame_buffer.is_accepted = true;
@@ -262,8 +378,9 @@ s32 VdecDecoder::WriteOutput(AVFramePtr frame, OrbisVideodec2FrameBuffer& frame_
     static std::atomic<u32> logged_size{0};
     const u32 decoded_size = u32(frame->width) << 16 | u32(frame->height & 0xffff);
     if (logged_size.exchange(decoded_size) != decoded_size) {
-        std::fprintf(stderr, "Movie: decoded %dx%d, drawn by the game in its 1920x1080 UI canvas\n",
-                     frame->width, frame->height);
+        std::fprintf(stderr, "Movie: decoded %dx%d via %s, drawn by the game in its 1920x1080 UI canvas\n",
+                     frame->width, frame->height,
+                     direct_download ? "D3D11VA NV12" : hardware ? "D3D11VA converted" : "CPU");
     }
 
     output_info.is_valid = true;
@@ -328,7 +445,7 @@ VdecDecoder::AVFramePtr VdecDecoder::ConvertNV12Frame(AVFrame& frame) {
 
     const auto res = sws_scale(m_sws_context.get(), frame.data, frame.linesize, 0, frame.height,
                                nv12_frame->data, nv12_frame->linesize);
-    if (res < 0) {
+    if (res != frame.height) {
         LOG_ERROR(Lib_Vdec2, "Could not convert to NV12: {}", res);
         return {nullptr, &ReleaseAVFrame};
     }
