@@ -6,7 +6,7 @@
 
 [![Upstream release](https://img.shields.io/github/v/release/saulob/catherine-full-body-pc?style=for-the-badge&label=upstream%20release&color=d12a78&labelColor=2b1020&include_prereleases&cacheSeconds=300)](https://github.com/saulob/catherine-full-body-pc/releases/latest)
 [![Upstream downloads](https://img.shields.io/github/downloads/saulob/catherine-full-body-pc/total?style=for-the-badge&color=d12a78&labelColor=2b1020&cacheSeconds=300)](https://github.com/saulob/catherine-full-body-pc/releases)
-![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20experimental%20%7C%20Steam%20Deck%20experimental-9c2461?style=for-the-badge&labelColor=2b1020)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C)
 
 <sub>The game's original PS4 x86-64 code runs directly on the PC, with replacement PS4 system libraries and a Vulkan renderer derived from <a href="https://github.com/shadps4-emu/shadPS4">shadPS4</a>. It is not the Switch version and not an emulator. <b>The game itself is not included</b>: bring your own legally obtained, decrypted Catherine: Full Body PS4 package of a supported build.</sub>
 
