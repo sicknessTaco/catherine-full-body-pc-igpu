@@ -74,6 +74,7 @@ The following features are inherited from the upstream project; their availabili
 | Europe | `CUSA15036` | 1.00 | `c60bf0f29d5000f385c4cc53c43173c1d80d496e1794bd6b7e2b3f668a328942` | No, 30 FPS |
 | Europe | `CUSA15036` | 1.01 (SDK 5.05 backport) | `77082df94e4ee69650a7d456c41fb26307f1d76927698158c8e8bc01de99bef0` | No, 30 FPS |
 | USA | `CUSA13836` | Digital 1.00 | `715325ea0a2adec640fa65bab0138de01a11b5bb85d552aba0f3d722eeacf96d` | Unverified |
+
 USA 1.00 is the build that has been played. The European builds are supported by their shared code and automated checks,
 and have not been play-tested for this release.
 
