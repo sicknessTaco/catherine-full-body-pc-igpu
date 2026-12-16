@@ -2227,7 +2227,11 @@ void TestGradientHeader() {
     const std::string port = "{\"PC PORT   " + DotEscape() + "   \", \"\"},";
     const std::string version = "{\"v\" CFB_PORT_VERSION \"   " + DotEscape() + "   \", \"\"},";
     CHECK(InOrder(app, {"c.branding.title = \"CATHERINE: FULL BODY\";", port.c_str(), version.c_str(),
-                        "{\"BY SAULOB\", kAuthorUrl},"}));
+                        "{\"IGPU BY sicknessTaco\", kAuthorUrl},"}));
+    const auto profile = ReadSource("launcher/game_profile.h");
+    CHECK(profile.find("\"github.com/sicknessTaco/catherine-full-body-pc-igpu\"") != std::string::npos);
+    CHECK(profile.find("\"https://github.com/sponsors/sicknessTaco\"") != std::string::npos);
+    CHECK(profile.find("\"https://github.com/sicknessTaco\"") != std::string::npos);
     // No game artwork is read for the header, and the program's own picture is built, shipped and checked with the images.
     for (const char* source : {"launcher/launcher.cpp", "launcher/launcher_pages.cpp", "launcher/host.cpp", "CMakeLists.txt",
                                "launcher/CMakeLists.txt", "launcher/header_art.cpp"}) {
@@ -3154,8 +3158,8 @@ void TestBindingPlayAboutPages() {
         ui.about.saves_folder = temp.path / "user" / "savedata";
         ui.about.facts = {{"Port version", "0.1.0"}, {"Game", "Catherine: Full Body"}, {"Renderer", "Vulkan"}, {"Platform", "Windows x64"}};
         ui.about.libraries = "SDL 3  \xC2\xB7  Dear ImGui  \xC2\xB7  TRG Launcher 1.1.0";
-        ui.about.repository = "github.com/saulob/catherine-full-body-pc";
-        ui.about.repository_url = "https://github.com/saulob/catherine-full-body-pc";
+        ui.about.repository = "github.com/sicknessTaco/catherine-full-body-pc-igpu";
+        ui.about.repository_url = "https://github.com/sicknessTaco/catherine-full-body-pc-igpu";
         ui.calls.clear();
         ui.GoTo(6);
         walk = WalkPage(ui, false);

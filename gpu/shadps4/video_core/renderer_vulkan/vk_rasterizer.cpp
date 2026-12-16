@@ -61,6 +61,11 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
       host_markers_enabled{EmulatorSettings.IsVkHostMarkersEnabled()},
       guest_markers_enabled{EmulatorSettings.IsVkGuestMarkersEnabled()} {
     // Before the rasterizer is bound: Liverpool enqueues buffers only once it sees it.
+    const char* rebind = std::getenv("CFB_VK_REBIND");
+    const char* compatibility = std::getenv("CFB_INTEL_COMPAT");
+    reuse_draw_pipeline = instance.IsIntegrated() && instance.GetDeviceID() == 0x46d1 &&
+        instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows &&
+        (!rebind || rebind[0] != '1') && (!compatibility || compatibility[0] != '2');
     draw_prep = std::make_unique<DrawPreparation>(pipeline_cache);
     scene_targets = std::make_unique<SceneTargets>(instance, scheduler, runtime, texture_cache);
     if (!EmulatorSettings.IsNullGPU()) {
@@ -887,7 +892,6 @@ void Rasterizer::RunDrawPacket(void* context, const u8* data, u32 size) {
     self.pipe_db_extent = packet.db_extent;
     if (packet.kind == PacketKind::Special) {
         // A draw FilterDraw handles (fast clear elimination, resolve, depth copy, skip).
-        FrameCapture::Poll();
         self.scheduler.PopPendingOperations();
         self.FilterDraw();
     } else if (cs) {
@@ -1007,7 +1011,6 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* pre
     }
     if (!pipelined || !FilterDrawPasses()) {
         DrainDrawPipe(DrawPipe::ReasonDraw);
-        FrameCapture::Poll();
         scheduler.PopPendingOperations();
         if (!FilterDraw()) {
             return;
@@ -1031,10 +1034,32 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* pre
     DrawRecord(pipeline, used_prepared, is_indexed, index_offset);
 }
 
+bool Rasterizer::BeginDrawPass(const RenderState& state, vk::Pipeline pipeline) {
+    // Only consecutive direct draws inside the same active rendering scope.
+    // Helpers end rendering. An indirect draw or a second blend pass explicitly
+    // invalidates the cached pipeline. Resource bindings and dynamic state still run.
+    const bool reuse = reuse_draw_pipeline && last_draw_pipeline == pipeline &&
+                       !scheduler.WillBeginRendering(state);
+    if (!reuse) {
+        scheduler.BeginRendering(state);
+        last_draw_pipeline = pipeline;
+    }
+    static const bool report = std::getenv("CFB_LATENCY_CSV") != nullptr;
+    if (report) {
+        static thread_local u64 calls{}, skipped{};
+        skipped += reuse;
+        if ((++calls & 65535) == 0) {
+            std::printf("Pipeline reuse: %llu binds avoided in %llu direct draws\n",
+                        static_cast<unsigned long long>(skipped),
+                        static_cast<unsigned long long>(calls));
+        }
+    }
+    return !reuse;
+}
+
 void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw* used_prepared,
                             bool is_indexed, u32 index_offset) {
     if (DrawPipe::OnStageB()) {
-        FrameCapture::Poll();
         scheduler.PopPendingOperations();
     }
     const auto& regs = Regs();
@@ -1083,14 +1108,15 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     pipeline->BindResources(set_writes, push_data);
     UpdateDynamicState(pipeline, is_indexed);
     MarkPass(pipeline, state);
-    scheduler.BeginRendering(state);
+    const vk::Pipeline handle = pipeline->Handle();
+    const bool bind_pipeline = BeginDrawPass(state, handle);
 
     const auto& vs_info = pipeline->GetStage(Shader::SwStage::Vertex);
     const auto& fetch_shader = pipeline->GetFetchShader();
     const auto [vertex_offset, instance_offset] = GetDrawOffsets(regs, vs_info, fetch_shader);
 
-    const vk::Pipeline handle = pipeline->Handle();
     const vk::Pipeline square = SquarePass(*pipeline);
+    if (square) last_draw_pipeline = nullptr;
     const u32 num_indices = regs.num_indices;
     const u32 num_instances = regs.num_instances.NumInstances();
     const u32 first_vertex = vertex_offset;
@@ -1104,7 +1130,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
                 cmdbuf.draw(num_indices, num_instances, first_vertex, first_instance);
             }
         };
-        cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, handle);
+        if (bind_pipeline) cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, handle);
         draw();
         if (square) [[unlikely]] {
             cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, square);
@@ -1168,7 +1194,6 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
 void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_indexed,
                                     const IndirectDraw& indirect) {
     if (DrawPipe::OnStageB()) {
-        FrameCapture::Poll();
         scheduler.PopPendingOperations();
     }
     const VAddr count_address = indirect.count;
@@ -1215,6 +1240,7 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     UpdateDynamicState(pipeline, is_indexed);
     MarkPass(pipeline, state);
     scheduler.BeginRendering(state);
+    last_draw_pipeline = nullptr;
 
     ASSERT(stride == (is_indexed ? sizeof(VkDrawIndexedIndirectCommand)
                                  : sizeof(VkDrawIndirectCommand)));
@@ -1287,7 +1313,6 @@ static bool StageSkinning(const Instance& instance, const Shader::Info& cs) {
 }
 
 void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
-    FrameCapture::Poll();
     scheduler.PopPendingOperations();
 
     const auto& cs_program = CsRegs();
@@ -1319,6 +1344,7 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
     StagingBufferRef vertices{};
     BoundBuffer destination{};
     if (StageSkinning(instance, cs) && buffer_infos.size() == 4 && !bound_buffers.empty()) {
+        const bool mixed = instance.GetDeviceID() == 0x46d1 && skinning_batches.Observe(cs.pgm_hash);
         auto& target = bound_buffers.back();
         auto& descriptor = buffer_infos[3];
         if ((target.access & vk::AccessFlagBits2::eShaderWrite) &&
@@ -1330,13 +1356,21 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
             destination = target;
             vertices = runtime.GetStagingPool().Request(target.size,
                 VideoCore::MemoryType::DeviceLocal, instance.StorageMinAlignment());
+            static const bool keep_prefill = [] {
+                const char* value = std::getenv("CFB_SKIN_PREFILL");
+                const char* compat = std::getenv("CFB_INTEL_COMPAT");
+                return (value && value[0] == '1') || (compat && compat[0] == '2');
+            }();
+            // No need to inspect mapped input when a prefill is mandatory.
+            const bool check_count = !mixed && !keep_prefill && cs.pgm_hash == 0x5c33798f &&
+                                     !EmulatorSettings.IsPatchShaders();
             // Use the exact immutable snapshot seen by the compute shader.
             // Never re-read guest memory or a GPU-written arena here.
             const auto& input = buffer_infos.front();
             const auto& first = bound_buffers.front();
             const auto input_offset = input.offset + push_data.buf_offsets[0];
             const u8* snapshot = nullptr;
-            if (!cs.buffers[0].IsSpecial() && !cs.buffers[0].is_written &&
+            if (check_count && !cs.buffers[0].IsSpecial() && !cs.buffers[0].is_written &&
                 input.range >= push_data.buf_offsets[0] + sizeof(u32)) {
                 if (constant_ring && input.buffer == constant_ring->Handle()) {
                     snapshot = constant_ring->Data(input_offset);
@@ -1350,17 +1384,10 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
             }
             u32 count{};
             if (snapshot) std::memcpy(&count, snapshot, sizeof(count));
-            static const bool keep_prefill = [] {
-                const char* value = std::getenv("CFB_SKIN_PREFILL");
-                const char* compat = std::getenv("CFB_INTEL_COMPAT");
-                return (value && value[0] == '1') || (compat && compat[0] == '2');
-            }();
-            // Only the original 28-byte path has been profiled without a prefill.
-            const bool overwritten = CfbSkinning::OutputStride(cs.pgm_hash) == 28 && !keep_prefill &&
-                !EmulatorSettings.IsPatchShaders() &&
-                CfbSkinning::FullOverwrite(count, target.size, cs_program.dim_x, cs_program.dim_y,
-                    cs_program.dim_z, cs_program.num_thread_x.full, cs_program.num_thread_y.full,
-                    cs_program.num_thread_z.full);
+            const bool overwritten = snapshot &&
+                CfbSkinning::FullOverwrite(cs.pgm_hash, count, target.size, cs_program.dim_x,
+                    cs_program.dim_y, cs_program.dim_z, cs_program.num_thread_x.full,
+                    cs_program.num_thread_y.full, cs_program.num_thread_z.full);
             if (!overwritten) {
                 // Preserve all bytes for partial, unknown or patched dispatches.
                 const vk::BufferCopy init{
@@ -1511,6 +1538,7 @@ void Rasterizer::Finish() {
 
 void Rasterizer::OnSubmit() {
     DrainDrawPipe();
+    skinning_batches.EndSubmit();
     if (fault_process_pending) {
         fault_process_pending = false;
         buffer_cache.ProcessFaultBuffer();

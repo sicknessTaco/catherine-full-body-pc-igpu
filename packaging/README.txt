@@ -46,6 +46,6 @@ Online play and Bug Report
 Licence
   GPL-2.0-or-later (LICENSE.txt). The licences of the bundled components are in licenses\; MSYS2-PACKAGES.txt lists
   each library with its version and source package. Source code:
-  https://github.com/saulob/catherine-full-body-pc
+  https://github.com/sicknessTaco/catherine-full-body-pc-igpu
 
 Catherine: Full Body is a trademark of ATLUS / SEGA. This port is not affiliated with or endorsed by them.

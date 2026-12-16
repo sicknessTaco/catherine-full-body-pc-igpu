@@ -5,6 +5,7 @@
 
 #include "common/recursive_lock.h"
 #include "cfb_native_context.h"
+#include "cfb_skinning.h"
 #include "common/shared_first_mutex.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/page_manager.h"
@@ -301,6 +302,7 @@ private:
 
     /// CFB_GPU_PROFILE: a timestamp where a render pass starts (vk_gpu_profiler.h).
     void MarkPass(const GraphicsPipeline* pipeline, const RenderState& state);
+    bool BeginDrawPass(const RenderState& state, vk::Pipeline pipeline);
     void BindVertexBuffers(const GraphicsPipeline* pipeline,
                            const PreparedDraw* prepared = nullptr);
     void BindIndexBuffer(u32 index_offset = 0, bool is_indirect = false);
@@ -469,6 +471,9 @@ private:
     bool fault_process_pending{};
     bool attachment_feedback_loop{};
     bool needs_barrier{};
+    CfbSkinning::MixedBatches skinning_batches;
+    vk::Pipeline last_draw_pipeline{};
+    bool reuse_draw_pipeline{};
     // cfb: two-stage draw pipeline (stage B state; the thread is the last member so it
     // stops first).
     static inline thread_local const AmdGpu::Regs* stage_regs = nullptr;

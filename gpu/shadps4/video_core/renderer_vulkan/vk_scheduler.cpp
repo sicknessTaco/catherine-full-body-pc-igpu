@@ -34,7 +34,9 @@ Scheduler::Scheduler(const Instance& instance, bool threaded_recording,
                      Common::GpuTrace::Timeline timeline)
     : instance{instance}, work_semaphore{instance, timeline},
       command_pool{instance, &work_semaphore} {
-    if (threaded_recording) {
+    // The Intel startup policy is already known here. In direct mode avoid
+    // creating an idle recorder and crossing its mutex on every batch.
+    if (threaded_recording && !CfbToggle::Disabled(CfbToggle::ThreadedRecording)) {
         record_chunk = AcquireChunk();
         recorder_thread = std::jthread([this](std::stop_token stop) { RecorderThread(stop); });
         recording_threaded = true;

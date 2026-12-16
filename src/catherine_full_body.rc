@@ -18,14 +18,14 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "CompanyName", "saulob"
+            VALUE "CompanyName", "sicknessTaco"
             VALUE "FileDescription", "Catherine: Full Body PC"
             VALUE "FileVersion", CFB_FILE_VERSION_STRING
             VALUE "InternalName", "catherine_full_body"
             VALUE "OriginalFilename", "catherine_full_body.exe"
             VALUE "ProductName", "Catherine: Full Body PC"
             VALUE "ProductVersion", CFB_VERSION_STRING
-            VALUE "Comments", "https://github.com/saulob/catherine-full-body-pc"
+            VALUE "Comments", "https://github.com/sicknessTaco/catherine-full-body-pc-igpu"
         END
     END
     BLOCK "VarFileInfo"

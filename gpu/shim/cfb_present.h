@@ -127,6 +127,15 @@ struct Extent {
     }
 };
 
+// An 8-bit sRGB source already holds the SDR output codes at unit gamma. A
+// filter or a different intermediate size still needs linear samples.
+constexpr bool KeepSdrCodes(Extent source, Extent intermediate, float gamma, bool hdr,
+                            bool smaa, bool fsr, bool sharpen) {
+    return source.width && source.height && source.width == intermediate.width &&
+           source.height == intermediate.height && gamma == 1.0f &&
+           !hdr && !smaa && !fsr && !sharpen;
+}
+
 /// The swapchain size for a surface. Windows reports 0x0 for a minimized window while SDL keeps the last pixel size;
 /// a surface sized by the swapchain (current width UINT32_MAX, Wayland) takes the window size within its limits.
 inline Extent SwapchainExtent(Extent current, Extent min, Extent max, Extent window) {

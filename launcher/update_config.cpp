@@ -61,9 +61,9 @@ trg::update::UpdateConfig MakeUpdateConfig(const std::filesystem::path& install_
 
 #if defined(_WIN32)
     config.package_kind = UpdatePackageKind::kZip;
-    config.asset_name = [](const SemanticVersion& version) { return ReleasePackageName(version.CoreString()) + ".zip"; };
+    config.asset_name = [](const SemanticVersion& version) { return ReleasePackageName(version.PackageVersion()) + ".zip"; };
     config.checksum_asset_name = [](const SemanticVersion& version) {
-        return ReleasePackageName(version.CoreString()) + ".zip.sha256";
+        return ReleasePackageName(version.PackageVersion()) + ".zip.sha256";
     };
     config.restart_executable = install_dir / kReleaseExecutable;
     config.required_staged_files = {kReleaseExecutable, "trg-updater.exe", "SDL3.dll", "libc++.dll", "libwinpthread-1.dll",
@@ -79,9 +79,9 @@ trg::update::UpdateConfig MakeUpdateConfig(const std::filesystem::path& install_
     }
 #else
     config.package_kind = UpdatePackageKind::kAppImage;
-    config.asset_name = [](const SemanticVersion& version) { return ReleaseAppImageName(version.CoreString()); };
+    config.asset_name = [](const SemanticVersion& version) { return ReleaseAppImageName(version.PackageVersion()); };
     config.checksum_asset_name = [](const SemanticVersion& version) {
-        return ReleaseAppImageName(version.CoreString()) + ".sha256";
+        return ReleaseAppImageName(version.PackageVersion()) + ".sha256";
     };
     std::filesystem::path appimage;
     std::string reason;

@@ -18,7 +18,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 . "$root/tools/_publish.sh"
 max_glibc=2.31
 program=catherine_full_body
-app_id=io.github.saulob.catherine_full_body_pc
+app_id=io.github.sicknesstaco.catherine_full_body_pc_igpu
 desktop_file=$app_id.desktop
 metainfo=usr/share/metainfo/$app_id.appdata.xml
 icon=catherine-full-body-pc
@@ -56,7 +56,7 @@ step() { printf '\n==> %s\n' "$*"; }
 
 # CFB_PORT_VERSION in CMakeLists.txt, the one version source of both platforms.
 project_version() { # CMakeLists.txt
-    sed -nE 's/^set\(CFB_PORT_VERSION "([0-9]+\.[0-9]+\.[0-9]+)"\).*/\1/p' "$1" | tr -d '\r' | head -1
+    sed -nE 's/^set\(CFB_PORT_VERSION "([0-9]+\.[0-9]+\.[0-9]+(-igpu\.(0|[1-9][0-9]*))?)"\).*/\1/p' "$1" | tr -d '\r' | head -1
 }
 # The release asset the updater downloads (launcher/update_config.cpp).
 appimage_name() { printf 'CatherineFullBodyPC-v%s-x86_64.AppImage' "$1"; }
@@ -305,7 +305,7 @@ verify_appimage() { # appimage [expected AppDir]
     local appimage version work status=0
     appimage=$(readlink -f -- "$1")
     [[ -f $appimage ]] || die "no AppImage at $1"
-    version=$(sed -nE 's/^CatherineFullBodyPC-v([0-9]+\.[0-9]+\.[0-9]+)-x86_64\.AppImage(\.new)?$/\1/p' <<<"$(basename -- "$appimage")")
+    version=$(sed -nE 's/^CatherineFullBodyPC-v([0-9]+\.[0-9]+\.[0-9]+(-igpu\.(0|[1-9][0-9]*))?)-x86_64\.AppImage(\.new)?$/\1/p' <<<"$(basename -- "$appimage")")
     [[ -n $version ]] || die "$(basename -- "$appimage") is not named $(appimage_name '<version>')"
     [[ $version == "$(project_version "$root/CMakeLists.txt")" ]] || die "$(basename -- "$appimage") is not the project version"
     [[ -x $appimage ]] || die "$appimage is not executable"

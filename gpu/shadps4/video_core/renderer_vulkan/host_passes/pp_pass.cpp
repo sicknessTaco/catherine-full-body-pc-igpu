@@ -198,7 +198,10 @@ void PostProcessingPass::Render(vk::CommandBuffer cmdbuf, vk::ImageView input,
         {
             .imageView = frame.image_view,
             .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
-            .loadOp = vk::AttachmentLoadOp::eClear,
+            // The 1:1 SDR triangle covers the entire attachment and replaces
+            // every channel. No blend, discard or depth test can expose old data.
+            .loadOp = settings.keep_sdr_codes ? vk::AttachmentLoadOp::eDontCare
+                                              : vk::AttachmentLoadOp::eClear,
             .storeOp = vk::AttachmentStoreOp::eStore,
         },
     }};

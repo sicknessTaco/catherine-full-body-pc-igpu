@@ -55,8 +55,8 @@ public:
     Presenter(Frontend::WindowSDL& window, AmdGpu::Liverpool* liverpool);
     ~Presenter();
 
-    HostPasses::PostProcessingPass::Settings& GetPPSettingsRef() {
-        return pp_settings;
+    void SetGamma(float value) {
+        output_gamma.store(value, std::memory_order_relaxed);
     }
 
     HostPasses::FsrPass::Settings& GetFsrSettingsRef() {
@@ -80,7 +80,6 @@ public:
             return;
         }
         swapchain.SetHDR(enable);
-        pp_settings.hdr = enable ? 1 : 0;
     }
 
     VideoCore::Image& RegisterVideoOutSurface(
@@ -126,7 +125,7 @@ private:
     HostPasses::FsrPass fsr_pass;
     HostPasses::SmaaPass smaa_pass;
     HostPasses::FsrPass::Settings fsr_settings{};
-    HostPasses::PostProcessingPass::Settings pp_settings{};
+    std::atomic<float> output_gamma{1.0f};
     HostPasses::PostProcessingPass pp_pass;
     AmdGpu::Liverpool* liverpool;
     Scheduler draw_scheduler;

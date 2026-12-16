@@ -85,7 +85,7 @@ The `CUSA13836` digital entry is a candidate supplied for this fork. Its listed 
 The instructions below refer to the **upstream release**. An upstream download does not include unpublished changes from this iGPU fork. Check the [fork's releases](https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases) for fork-specific packages, or build the fork from source when appropriate.
 
 1. Download **CatherineFullBodyPC-v&lt;version&gt;-windows-x64.zip** from the
-   [latest release](https://github.com/saulob/catherine-full-body-pc/releases/latest).
+   [latest release](https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases/latest).
 2. Extract it into a folder you can write to (not Program Files).
 3. Run **catherine_full_body.exe**. The launcher opens.
 4. On the **Play** page click **Install game...**
@@ -239,12 +239,12 @@ session goes along unless you clear its box; it contains part of the game's memo
 
 Windows may warn the first time you run the program, because the release is not digitally signed. If you downloaded it
 from this repository's releases page, choose **More info**, then **Run anyway**. The SHA-256 of every release file is in
-its [release notes](https://github.com/saulob/catherine-full-body-pc/releases/latest).
+its [release notes](https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases/latest).
 
 ## Reporting problems
 
 The easiest way is the launcher's [Bug Report](#bug-report) page. You can also open an
-[issue](https://github.com/saulob/catherine-full-body-pc/issues) and attach the newest log from the `logs` folder.
+[issue](https://github.com/sicknessTaco/catherine-full-body-pc-igpu/issues) and attach the newest log from the `logs` folder.
 
 - **The launcher window does not open**: start it once with
   `catherine_full_body.exe --launcher --launcher-renderer software`
@@ -296,12 +296,12 @@ Install [MSYS2](https://www.msys2.org); the scripts install the missing packages
 | `packaging/`, `patches/` | Icons, packaged READMEs, licenses and the AppImage inputs |
 | `docs/` | Online play, Linux, game patches, runtime, references and release documentation |
 
-## Supporting the upstream project
+## Supporting the iGPU edition
 
-The original Catherine: Full Body PC port is maintained by [saulob](https://github.com/saulob). If you enjoy the project, consider supporting the original developer. The sponsor link below belongs to the upstream maintainer, not this fork.
+You can support [sicknessTaco](https://github.com/sicknessTaco) and the development of this iGPU edition on GitHub Sponsors.
 
 <p align="center">
-<a href="https://github.com/sponsors/saulob" target="_blank"><img src="https://img.shields.io/badge/GitHub%20Sponsors-Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors"></a>
+<a href="https://github.com/sponsors/sicknessTaco" target="_blank"><img src="https://img.shields.io/badge/GitHub%20Sponsors-Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors"></a>
 </p>
 
 ## Credits

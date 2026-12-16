@@ -1,5 +1,5 @@
 Third-party material in Catherine: Full Body PC. The program is GPL-2.0-or-later (LICENSE.txt); its source code is at
-https://github.com/saulob/catherine-full-body-pc. The loader, runtime and video core lineage is listed in
+https://github.com/sicknessTaco/catherine-full-body-pc-igpu. The loader, runtime and video core lineage is listed in
 docs/REFERENCES.md and gpu/VENDOR.txt of the source; THIRD-PARTY.md beside this file lists the launcher's components,
 icons and artwork with their sources and licences.
 

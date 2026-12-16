@@ -9,9 +9,9 @@
 namespace cfb {
 
 inline constexpr char kGameTitle[] = "Catherine: Full Body";
-inline constexpr char kPortRepository[] = "github.com/saulob/catherine-full-body-pc";
-inline constexpr char kAuthorUrl[] = "https://github.com/saulob";
-inline constexpr char kSponsorUrl[] = "https://github.com/sponsors/saulob";
+inline constexpr char kPortRepository[] = "github.com/sicknessTaco/catherine-full-body-pc-igpu";
+inline constexpr char kAuthorUrl[] = "https://github.com/sicknessTaco";
+inline constexpr char kSponsorUrl[] = "https://github.com/sponsors/sicknessTaco";
 
 // A package of a build, by its param.sfo APP_VER and VERSION. An update (CATEGORY gp) is applied over the packages
 // before it.

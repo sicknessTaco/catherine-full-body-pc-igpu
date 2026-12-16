@@ -104,7 +104,7 @@ function Test-BinaryContent([string]$Base, $Problems) {
         }
     }
     $leaf = Split-Path $Base -Leaf
-    if ($leaf -match "^$script:ReleasePrefix-v([0-9]+\.[0-9]+\.[0-9]+)-windows-x64$") {
+    if ($leaf -match "^$script:ReleasePrefix-v([0-9]+\.[0-9]+\.[0-9]+(-igpu\.(0|[1-9][0-9]*))?)-windows-x64$") {
         $expected = $Matches[1]
         $built = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
         if ($built -ne $expected -and $built -ne "$expected.0") { $Problems.Add("$script:ReleaseExe is version $built, the folder name says $expected") }
@@ -208,7 +208,7 @@ function Test-ReleaseZip([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Not a file: $Path" }
     $file = (Resolve-Path -LiteralPath $Path).Path
     $leaf = Split-Path $file -Leaf
-    $wrapper = if ($leaf -match "^($script:ReleasePrefix-v[0-9]+\.[0-9]+\.[0-9]+-windows-x64)\.zip$") { $Matches[1] } else { $null }
+    $wrapper = if ($leaf -match "^($script:ReleasePrefix-v[0-9]+\.[0-9]+\.[0-9]+(-igpu\.(0|[1-9][0-9]*))?-windows-x64)\.zip$") { $Matches[1] } else { $null }
     if (-not $wrapper) { $problems.Add("unexpected ZIP name: $leaf"); return $problems }
 
     $checksum = "$file.sha256"

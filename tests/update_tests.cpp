@@ -219,6 +219,22 @@ void TestReleases() {
     "tag_name":"v0.7.1-rc1","draft":false,"prerelease":false,"assets":[]
   })");
   CHECK(prerelease_tag && !IsInstallableRelease(*prerelease_tag));
+  auto igpu = ParseRelease(R"({"tag_name":"v0.1.1-igpu.10","draft":false,"prerelease":false,"assets":[]})");
+  CHECK(igpu && IsInstallableRelease(*igpu));
+  if (igpu) {
+    CHECK(igpu->version.PackageVersion() == "0.1.1-igpu.10");
+    CHECK(*ParseVersion("0.1.1-igpu.9") < igpu->version);
+    igpu->prerelease = true;
+    CHECK(!IsInstallableRelease(*igpu));
+    igpu->prerelease = false;
+    igpu->draft = true;
+    CHECK(!IsInstallableRelease(*igpu));
+    igpu->draft = false;
+    for (const auto* s : {"0.1.1-igpu", "0.1.1-igpu.dev", "0.1.1-igpu.9.rc", "0.1.1-igpu.9+test"}) {
+      igpu->version = *ParseVersion(s);
+      CHECK(!IsInstallableRelease(*igpu));
+    }
+  }
 
   CHECK(!ParseRelease(R"({"tag_name": 42})").has_value());
   CHECK(!ParseRelease(R"({"tag_name": "not-a-version"})").has_value());
@@ -677,8 +693,8 @@ void TestPackagingNames() {
   CHECK(config.find("https://api.github.com/repos/sicknessTaco/catherine-full-body-pc-igpu/releases/latest") != std::string::npos);
   CHECK(config.find("https://github.com/sicknessTaco/catherine-full-body-pc-igpu/releases/download/") != std::string::npos);
   CHECK(config.find("\"CatherineFullBodyPC-v\" + core_version + \"-windows-x64\"") != std::string::npos);
-  CHECK(config.find("ReleasePackageName(version.CoreString()) + \".zip\"") != std::string::npos);
-  CHECK(config.find("ReleasePackageName(version.CoreString()) + \".zip.sha256\"") != std::string::npos);
+  CHECK(config.find("ReleasePackageName(version.PackageVersion()) + \".zip\"") != std::string::npos);
+  CHECK(config.find("ReleasePackageName(version.PackageVersion()) + \".zip.sha256\"") != std::string::npos);
   CHECK(release_tools.find("$script:ReleasePrefix = 'CatherineFullBodyPC'") != std::string::npos);
   CHECK(release_tools.find("-windows-x64\"") != std::string::npos);
   CHECK(release_tools.find("set\\(CFB_PORT_VERSION") != std::string::npos);
@@ -783,6 +799,9 @@ void TestConfig() {
   CHECK(cfb::ReleaseAppImageName("0.1.1") == "CatherineFullBodyPC-v0.1.1-x86_64.AppImage");
 #if defined(_WIN32)
   CHECK(config.package_kind == UpdatePackageKind::kZip);
+  const auto edition = ParseVersion("0.1.1-igpu.8");
+  CHECK(edition && config.asset_name(*edition) == "CatherineFullBodyPC-v0.1.1-igpu.8-windows-x64.zip");
+  CHECK(edition && config.checksum_asset_name(*edition) == "CatherineFullBodyPC-v0.1.1-igpu.8-windows-x64.zip.sha256");
   if (next) {
     CHECK(config.asset_name(*next) == "CatherineFullBodyPC-v0.1.1-windows-x64.zip");
     CHECK(config.checksum_asset_name(*next) == "CatherineFullBodyPC-v0.1.1-windows-x64.zip.sha256");
@@ -1677,8 +1696,8 @@ void TestUrlPolicy() {
   CHECK(UrlHostAllowed("https://api.github.com/repos/sicknessTaco/catherine-full-body-pc-igpu/releases/latest", hosts));
   CHECK(UrlHostAllowed("https://release-assets.githubusercontent.com/github-production-release-asset/1?sig=a", hosts));
   CHECK(UrlHostAllowed("https://objects.githubusercontent.com/x", hosts));
-  CHECK(UrlHostAllowed("HTTPS://GitHub.com:443/saulob", hosts));
-  CHECK(!UrlHostAllowed("http://github.com/saulob", hosts));
+  CHECK(UrlHostAllowed("HTTPS://GitHub.com:443/sicknessTaco", hosts));
+  CHECK(!UrlHostAllowed("http://github.com/sicknessTaco", hosts));
   CHECK(!UrlHostAllowed("https://example.com/github.com", hosts));
   CHECK(!UrlHostAllowed("https://github.com.example.com/x", hosts));
   CHECK(!UrlHostAllowed("https://github.com@example.com/x", hosts));

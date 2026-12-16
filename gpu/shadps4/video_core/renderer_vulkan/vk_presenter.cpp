@@ -18,10 +18,12 @@
 #include "cfb_latency.h"
 #include "cfb_native_context.h"
 #include "cfb_overlay.h"
+#include "cfb_present.h"
 #include "cfb_threads.h"
 #include "cfb_settings.h"
 #include "cfb_graphics.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
+#include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/texture_cache/image.h"
 
@@ -376,6 +378,21 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
 
     VideoCore::ImageViewInfo view_info{};
     view_info.format = GetFrameViewFormat(attribute.attrib.pixel_format);
+    // Use a single gamma snapshot for the view and the shader, even if the
+    // guest changes brightness between the two calls.
+    HostPasses::PostProcessingPass::Settings pp_settings{};
+    pp_settings.gamma = output_gamma.load(std::memory_order_relaxed);
+    const bool keep_codes = IntelFastPresentation() && instance.IsIntegrated() &&
+        instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows &&
+        view_info.format == vk::Format::eB8G8R8A8Srgb &&
+        CfbPresent::KeepSdrCodes({image_size.width, image_size.height},
+                                {frame->width, frame->height}, pp_settings.gamma, frame->is_hdr,
+                                graphics.smaa, fsr_settings.enable, fsr_settings.use_rcas);
+    if (keep_codes) {
+        view_info.format = vk::Format::eB8G8R8A8Unorm;
+    }
+    pp_settings.hdr = frame->is_hdr;
+    pp_settings.keep_sdr_codes = keep_codes;
     // Exclude alpha from output frame to avoid blending with UI.
     view_info.mapping.a = vk::ComponentSwizzle::eOne;
 
@@ -411,7 +428,16 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     image_view = fsr_pass.Render(cmdbuf, image_view, image_size, {frame->width, frame->height},
                                  fsr_settings, frame->is_hdr, frame->id);
 
+    auto* profiler = GpuProfiler::Get();
+    if (profiler) {
+        profiler->Mark(keep_codes ? 0xceb710 : 0xceb720, [=] {
+            return keep_codes ? "post process: SDR passthrough" : "post process: standard";
+        });
+    }
     pp_pass.Render(cmdbuf, image_view, image_size, *frame, pp_settings);
+    if (profiler) {
+        profiler->Mark(0xceb730, [] { return "after post process"; });
+    }
 
     // Flush frame creation commands.
     const auto recorded = trace.Mark();

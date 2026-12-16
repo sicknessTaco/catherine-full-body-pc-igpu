@@ -12,6 +12,7 @@ layout (push_constant) uniform settings {
     float gamma;
     bool hdr;
     bool srgb_input;
+    bool keep_sdr_codes;
 } pp;
 
 const float cutoff = 0.0031308, a = 1.055, b = 0.055, d = 12.92;
@@ -34,6 +35,11 @@ vec3 degamma(vec3 rgb) {
 }
 
 void main() {
+    // Same-size UNORM view. Read one encoded texel, without interpolation.
+    if (pp.keep_sdr_codes) {
+        color = texelFetch(texSampler, ivec2(gl_FragCoord.xy), 0);
+        return;
+    }
     vec4 color_linear = texture(texSampler, uv);
     if (pp.hdr) {
         color = color_linear;

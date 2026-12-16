@@ -752,7 +752,7 @@ private:
         c.branding.subtitle_segments = {
             {"PC PORT   \xC2\xB7   ", ""},
             {"v" CFB_PORT_VERSION "   \xC2\xB7   ", ""},
-            {"BY SAULOB", kAuthorUrl},
+            {"IGPU BY sicknessTaco", kAuthorUrl},
         };
         c.branding.background = LauncherHeader([this](int width, int height) { return HeaderArtTexture(width, height); });
         c.sponsor = {"Sponsor on GitHub", kSponsorUrl, sponsor_icon_};
@@ -1078,7 +1078,12 @@ private:
     }
 
     void PageControls(trg::Ui& ui) {
-        ControllerRows(ui, ConnectedControllers(), [this] { OpenUserFolder(); });
+        const auto now = SDL_GetTicks();
+        if (now >= next_controller_check_) {
+            controller_names_ = ConnectedControllers();
+            next_controller_check_ = now + 250;
+        }
+        ControllerRows(ui, controller_names_, [this] { OpenUserFolder(); });
         if (ui.ConfirmRow("Keyboard defaults", "Puts the keyboard controls and the port hotkeys back to their defaults.",
                           "Reset to defaults", "Put every key back to its default?", "Reset")) {
             ResetKeys(settings_);
@@ -1173,15 +1178,17 @@ private:
         AboutPageView view;
         view.description = "Catherine: Full Body for PlayStation 4, running natively on this PC from your own package (" +
                            SupportedBuildsText() + "). No game files are included.";
-        std::error_code ec;
-        if (std::filesystem::is_directory(paths_.app0, ec)) {
-            view.game_folder = paths_.app0;
-        }
         view.user_folder = UserDir();
-        std::filesystem::create_directories(view.user_folder, ec);
-        if (const std::filesystem::path saves = view.user_folder / "savedata"; std::filesystem::is_directory(saves, ec)) {
-            view.saves_folder = saves;
+        const auto now = SDL_GetTicks();
+        if (now >= next_folder_check_ || checked_app0_ != paths_.app0) {
+            std::error_code ec;
+            checked_app0_ = paths_.app0;
+            has_app0_ = std::filesystem::is_directory(checked_app0_, ec);
+            has_saves_ = std::filesystem::is_directory(view.user_folder / "savedata", ec);
+            next_folder_check_ = now + 1000;
         }
+        if (has_app0_) view.game_folder = paths_.app0;
+        if (has_saves_) view.saves_folder = view.user_folder / "savedata";
 #ifdef _WIN32
         const char* platform = "Windows x64";
 #else
@@ -1199,7 +1206,10 @@ private:
         view.repository = kPortRepository;
         view.repository_url = kPortUrl;
         AboutRows(ui, view,
-                  {[](const std::filesystem::path& folder) { trg::OpenInFileManager(Utf8(folder)); },
+                  {[this](const std::filesystem::path& folder) {
+                       if (folder == UserDir()) OpenUserFolder();
+                       else trg::OpenInFileManager(Utf8(folder));
+                   },
                    [this] {
                        std::error_code exists;
                        if (launcher_->Save()) {
@@ -1255,6 +1265,10 @@ private:
     double shown_at_ = 0.0;
     double probe_started_ = 0.0;
     int frames_shown_ = 0;
+    Uint64 next_controller_check_ = 0, next_folder_check_ = 0;
+    std::vector<std::string> controller_names_;
+    std::filesystem::path checked_app0_;
+    bool has_app0_ = false, has_saves_ = false;
     bool play_check_noted_ = false;
     trg::Fonts fonts_;
     ImTextureID sponsor_icon_{};

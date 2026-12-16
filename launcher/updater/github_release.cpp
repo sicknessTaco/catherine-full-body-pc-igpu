@@ -152,7 +152,8 @@ std::optional<Release> ParseRelease(std::string_view text, std::string* error) {
 }
 
 bool IsInstallableRelease(const Release& release) {
-  return !release.draft && !release.prerelease && release.version.stable();
+  return !release.draft && !release.prerelease &&
+         (release.version.stable() || release.version.IsIgpuEdition());
 }
 
 const ReleaseAsset* FindAsset(const Release& release, std::string_view name) {

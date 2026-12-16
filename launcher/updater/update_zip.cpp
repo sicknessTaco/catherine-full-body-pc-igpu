@@ -60,7 +60,7 @@ bool IsReleaseManifest(std::string_view path) {
   }
   const std::string_view text = folder.substr(prefix.size(), folder.size() - prefix.size() - suffix.size());
   const auto version = ParseVersion(text);
-  return version && version->CoreString() == text;
+  return version && version->PackageVersion() == text;
 }
 
 bool ReadArchive(const std::filesystem::path& archive, const ZipLimits& limits, std::vector<std::uint8_t>& data,

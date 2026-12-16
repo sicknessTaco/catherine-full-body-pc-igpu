@@ -650,7 +650,7 @@ bool Intentional(std::string_view text) {
     static const std::set<std::string_view> kept = {
         "Catherine: Full Body PC", "Vulkan", "Windows x64", "Linux x86-64", "Linux (%s)", "Windows", "Linux", "FSR 1",
         "SMAA", "VSync", "Xbox", "PlayStation", "DualShock", "DualSense", "PS4 packages (*.pkg)", "GitHub", "shadPS4", "shadPS4 (Flatpak)",
-        "L1", "R1", "L2", "R2", "Options", "PS4 %s", "different version", "read error", "BY SAULOB", "CATHERINE: FULL BODY",
+        "L1", "R1", "L2", "R2", "Options", "PS4 %s", "different version", "read error", "IGPU BY sicknessTaco", "CATHERINE: FULL BODY",
         "LB", "RB", "LT", "RT", "Enter", "Generic PnP Monitor", "Display %s%s", "%s (build %s)", "Online session: ",
         "Log after privacy filtering", "Log shortened to fit", "Log file", "Game version", "Operating system",
         "%s[... %s bytes of the middle of this log were not read for the report ...]\n%s",

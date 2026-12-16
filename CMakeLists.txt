@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(catherine_full_body_pc LANGUAGES C CXX)
-set(CFB_PORT_VERSION "0.1.1-igpu.5")
+set(CFB_PORT_VERSION "0.1.1-igpu.8")
 
 if (NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "Build with Clang: MSYS2 CLANG64 (tools\\build.ps1) on Windows, tools/build.sh on Linux.")

@@ -16,6 +16,8 @@ struct SemanticVersion {
   std::string build;
 
   bool stable() const { return prerelease.empty(); }
+  bool IsIgpuEdition() const;
+  std::string PackageVersion() const;
   std::string CoreString() const;
   std::string ToString() const;
 

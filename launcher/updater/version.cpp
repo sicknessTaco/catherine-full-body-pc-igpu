@@ -97,6 +97,16 @@ int ComparePrerelease(const SemanticVersion& left, const SemanticVersion& right)
 
 }  // namespace
 
+bool SemanticVersion::IsIgpuEdition() const {
+  // Only the fork's exact tag suffix, never rc, nightly or build metadata.
+  return build.empty() && prerelease.size() == 2 && prerelease[0] == "igpu" &&
+         IsNumeric(prerelease[1]);
+}
+
+std::string SemanticVersion::PackageVersion() const {
+  return IsIgpuEdition() ? ToString() : CoreString();
+}
+
 std::string SemanticVersion::CoreString() const {
   return std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(patch);
 }

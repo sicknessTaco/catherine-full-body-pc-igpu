@@ -10,7 +10,7 @@ $script:SystemProvidedDlls = @('vulkan-1.dll')
 
 function Get-CfbVersion([string]$Root) {
     $cmake = Get-Content -LiteralPath (Join-Path $Root 'CMakeLists.txt') -Raw
-    if ($cmake -notmatch '(?m)^set\(CFB_PORT_VERSION "([0-9]+\.[0-9]+\.[0-9]+)"\)') { throw 'set(CFB_PORT_VERSION "x.y.z") not found in CMakeLists.txt' }
+    if ($cmake -notmatch '(?m)^set\(CFB_PORT_VERSION "([0-9]+\.[0-9]+\.[0-9]+(-igpu\.(0|[1-9][0-9]*))?)"\)') { throw 'set(CFB_PORT_VERSION "x.y.z") not found in CMakeLists.txt' }
     return $Matches[1]
 }
 
