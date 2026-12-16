@@ -38,6 +38,7 @@
 #include "placement.h"
 #include "runtime_log.h"
 #include "settings.h"
+#include "performance.h"
 #include "utf8.h"
 
 using namespace cfb;
@@ -543,6 +544,42 @@ void TestIntegratedGraphicsPreset() {
     CHECK(saved.Get(kControllerPromptsKey) == "xbox" && saved.Get(cfb_key_actions[CFB_KEY_CROSS].ini_key) == "Q");
     saved.Set(kRenderResolutionKey, "720p");
     CHECK(saved.Save() && LauncherSettings(file).Get(kRenderResolutionKey) == "720p");
+}
+
+void TestPerformanceSettings() {
+    const auto file = TempDir("performance") / "cfb.ini";
+    LauncherSettings settings(file);
+    for (auto key : {kMovieScaleKey, kMovieDecoderKey, kMovieScalerKey, kMovieTransferKey, kAudioBufferKey,
+                     kAudioMixKey, kIntelModeKey, kIntelModelsKey, kIntelPreloadKey, kIntelPresentKey, kKeyboardPadKey})
+        CHECK(!IsValidSetting(key, "invalid"));
+    settings.Set(kMovieScaleKey, "match");
+    settings.Set(kMovieDecoderKey, "cpu");
+    settings.Set(kMovieScalerKey, "cpu");
+    settings.Set(kRenderResolutionKey, "720p");
+    settings.Set(kIntelModeKey, "2");
+    settings.Set(kIntelModelsKey, "strict");
+    settings.Set(kAudioBufferKey, "12");
+    for (auto key : {kMovieTransferKey, kAudioMixKey, kIntelPreloadKey, kIntelPresentKey, kKeyboardPadKey})
+        settings.Set(key, "0");
+    CHECK(settings.Save());
+    const LauncherSettings saved(file);
+    CHECK(saved.Get(kMovieScaleKey) == "match" && saved.Get(kMovieDecoderKey) == "cpu");
+    CHECK(saved.Get(kIntelModeKey) == "2" && saved.Get(kAudioBufferKey) == "12");
+    CHECK(!saved.GetBool(kKeyboardPadKey, true) && !saved.GetBool(kMovieTransferKey, true));
+    // The loader calls this once in the game process. Honour external overrides.
+    const auto expected = [](const char* name, std::string fallback) {
+        if (const char* value = std::getenv(name)) return std::string(value);
+        return fallback;
+    };
+    const auto cache = expected("CFB_MOVIE_CACHE", Utf8(file.parent_path().parent_path() / kMovieDirectory));
+    const auto intel = expected("CFB_INTEL_COMPAT", "2");
+    const auto decoder = expected("CFB_VIDEO_DECODER", "cpu");
+    const auto reserve = expected("CFB_AUDIO_RESERVE", "12");
+    cfb_apply_performance_settings(Utf8(file).c_str());
+    CHECK(expected("CFB_MOVIE_CACHE", "") == cache);
+    CHECK(expected("CFB_INTEL_COMPAT", "") == intel);
+    CHECK(expected("CFB_VIDEO_DECODER", "") == decoder);
+    CHECK(expected("CFB_AUDIO_RESERVE", "") == reserve);
 }
 
 void TestOptionsAndInstall() {
@@ -1162,6 +1199,7 @@ int main() {
     TestPlacementTracking();
     TestPlacementSettings();
     TestCrashReportReachesSessionLog();
+    TestPerformanceSettings();
     std::printf("%s (%d checks, %d failures)\n", g_failures ? "FAILED" : "OK", g_checks, g_failures);
     runtime_log_flush();
     return g_failures ? 1 : 0;

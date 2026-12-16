@@ -32,7 +32,12 @@ void SetLoading(bool active, u32 done, u32 total);
 void SetBackgroundLoading(u32 done, u32 total);
 
 /// Present thread: samples the online UI and reports whether the frame needs an overlay pass.
-bool Visible();
+bool Visible(bool include_counter = true);
+
+/// Present thread. When no other UI is visible, keep the SDR swapchain in
+/// transfer layout. False asks the presenter for the regular ImGui path.
+bool CopyCounter(vk::CommandBuffer commands, vk::Image image, vk::Format format,
+                 vk::Extent2D extent, Vulkan::Scheduler& scheduler);
 
 /// Counts a present to the window; `repeat` for a frame already shown (a Frame rate repeat, a redraw while the game
 /// submits nothing). The game's own frames are its completed flips (LogGuestFlip).

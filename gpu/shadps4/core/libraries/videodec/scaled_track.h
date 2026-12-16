@@ -57,7 +57,8 @@ public:
             name += hex[c >> 4];
             name += hex[c & 15];
         }
-        file.open(std::filesystem::path(folder) / (name + ".cfbv"), std::ios::binary);
+        const auto* utf8 = reinterpret_cast<const char8_t*>(folder);
+        file.open(std::filesystem::path(std::u8string(utf8)) / (name + ".cfbv"), std::ios::binary);
         char magic[8];
         if (!file.read(magic, sizeof(magic)) || std::memcmp(magic, "CFB720P1", 8)) return false;
         const auto* codec = avcodec_find_decoder(AV_CODEC_ID_H264);
@@ -68,10 +69,7 @@ public:
         decoder->thread_count = 1;
         decoder->max_pixels = Width * Height;
         decoder->err_recognition = AV_EF_EXPLODE;
-        scaler = sws_getContext(Width, Height, AV_PIX_FMT_YUV420P,
-                                CanvasW, CanvasH, AV_PIX_FMT_NV12,
-                                SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
-        return scaler && avcodec_open2(decoder, codec, nullptr) >= 0;
+        return avcodec_open2(decoder, codec, nullptr) >= 0;
     }
 
     bool Next(const AVPacket& original, AVFrame& output) {
@@ -84,9 +82,16 @@ public:
         const unsigned size = bytes[0] | (unsigned(bytes[1]) << 8) |
                               (unsigned(bytes[2]) << 16) | (unsigned(bytes[3]) << 24);
         if (!size || size > 2 * 1024 * 1024) return false;
-        av_packet_unref(packet);
-        if (av_new_packet(packet, int(size)) < 0 ||
-            !file.read(reinterpret_cast<char*>(packet->data), size) || Hash(*packet) != proxy)
+        // Reuse capacity only after the codec has released its reference.
+        // The parser requires zero padding immediately after each payload.
+        if (!packet->buf || !av_buffer_is_writable(packet->buf) ||
+            packet->buf->size < size + AV_INPUT_BUFFER_PADDING_SIZE) {
+            av_packet_unref(packet);
+            if (av_new_packet(packet, int(size)) < 0) return false;
+        }
+        packet->size = int(size);
+        std::memset(packet->data + size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+        if (!file.read(reinterpret_cast<char*>(packet->data), size) || Hash(*packet) != proxy)
             return false;
         // Use the original SPS and IDR status even when the proxy's GOP differs.
         bool idr = false;
@@ -116,6 +121,12 @@ public:
     }
 
     bool Copy(const AVFrame& frame, unsigned char* pixels) {
+        if (!scaler) {
+            scaler = sws_getContext(Width, Height, AV_PIX_FMT_YUV420P,
+                                    CanvasW, CanvasH, AV_PIX_FMT_NV12,
+                                    SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
+            if (!scaler) return false;
+        }
         unsigned char* dest[] = {pixels, pixels + CanvasW * CanvasH, nullptr, nullptr};
         const int pitch[] = {CanvasW, CanvasW, 0, 0};
         return sws_scale(scaler, frame.data, frame.linesize, 0, Height, dest, pitch) == CanvasH;

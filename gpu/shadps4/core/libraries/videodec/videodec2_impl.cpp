@@ -560,7 +560,11 @@ s32 VdecDecoder::WriteOutput(AVFramePtr& frame, OrbisVideodec2FrameBuffer& frame
         const auto* pool = frame->hw_frames_ctx
             ? reinterpret_cast<const AVHWFramesContext*>(frame->hw_frames_ctx->data) : nullptr;
         if (!pool) return ORBIS_VIDEODEC2_ERROR_API_FAIL;
-        if (pool->sw_format != AV_PIX_FMT_NV12 || pool->width != frame->width ||
+        static const bool direct = [] {
+            const auto* value = std::getenv("CFB_VIDEO_DIRECT");
+            return !value || value[0] != '0';
+        }();
+        if (!direct || pool->sw_format != AV_PIX_FMT_NV12 || pool->width != frame->width ||
             pool->height != frame->height || frame->width % 64 || frame->height % 16) {
             // Cropped, padded and high-bit-depth surfaces need the normal
             // padding/conversion path. Retain PTS and attached guest data.
@@ -634,9 +638,9 @@ s32 VdecDecoder::WriteOutput(AVFramePtr& frame, OrbisVideodec2FrameBuffer& frame
     }
     if (!m_scaled && m_outputs < 3 && std::getenv("CFB_VIDEO_STATS")) {
         const AVRational rate = m_codec_context->framerate;
-        std::fprintf(stderr, "Movie timing: output %llu, PTS %lld, coded fps %d/%d, delivery %llu us\n",
+        std::fprintf(stderr, "Movie timing: output %llu, PTS %lld, coded fps %d/%d\n",
                      static_cast<unsigned long long>(m_outputs + 1), static_cast<long long>(frame->pts),
-                     rate.num, rate.den, static_cast<unsigned long long>(copied));
+                     rate.num, rate.den);
     }
 
     output_info.is_valid = true;

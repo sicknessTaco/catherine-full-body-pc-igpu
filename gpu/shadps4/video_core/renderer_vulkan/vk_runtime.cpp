@@ -104,7 +104,9 @@ Runtime::Runtime(const Instance& instance_, Scheduler& scheduler_)
     : instance{instance_}, scheduler{scheduler_}, staging_pool{instance_, scheduler_} {
     blit_helper = std::make_unique<VideoCore::BlitHelper>(instance, scheduler);
     const auto* cache = std::getenv("CFB_MOVIE_CACHE");
-    if (cache && *cache && instance.IsIntegrated() &&
+    const auto* scaler = std::getenv("CFB_MOVIE_SCALER");
+    CfbMovieSurface::supported.store(false);
+    if (cache && *cache && (!scaler || std::string_view{scaler} != "cpu") && instance.IsIntegrated() &&
         instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows) {
         const auto flags = instance.GetPhysicalDevice().getFormatProperties(
             vk::Format::eR8G8B8A8Unorm).optimalTilingFeatures;
@@ -239,21 +241,11 @@ Runtime::TransferMark::~TransferMark() {
 }
 
 void Runtime::UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
-                          std::span<const vk::BufferImageCopy> upload_copies) {
+                          std::span<const vk::BufferImageCopy> upload_copies, bool movie) {
     SetBackingSamples(dst, dst->info.num_samples, false);
     scheduler.EndRendering();
     const TransferMark mark{*this, "image upload", *dst};
 
-    // CRI converts only the picture rectangle but retains the USM's original
-    // RGBA texture and UVs. Enlarge just that rectangle, before UI composition.
-    const bool movie = dst->info.size.width == CfbMovieSurface::CanvasW &&
-                       dst->info.size.height == CfbMovieSurface::CanvasH &&
-                       dst->info.pixel_format == vk::Format::eR8G8B8A8Unorm &&
-                       dst->info.resources.levels == 1 && dst->info.resources.layers == 1 &&
-                       dst->info.num_samples == 1 && upload_copies.size() == 1 &&
-                       upload_copies[0].imageOffset == vk::Offset3D{} &&
-                       upload_copies[0].imageExtent == vk::Extent3D{1920, 1088, 1} &&
-                       CfbMovieSurface::direct_streams.load() == 1;
     bool needs_flush =
         Transit(dst, vk::ImageLayout::eTransferDstOptimal,
                 movie ? vk::PipelineStageFlagBits2::eBlit : vk::PipelineStageFlagBits2::eCopy,
@@ -277,12 +269,10 @@ void Runtime::UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
                 .tiling = vk::ImageTiling::eOptimal,
                 .usage = vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst,
             });
-            std::printf("Movie: Vulkan 1280x720 -> 1920x1088 before UI composition\n");
+            std::printf("Movie: Vulkan 1280x720 -> 1920x1088 before UI composition (%s, pitch %u)\n",
+                        dst->info.props.is_tiled ? "tiled" : "linear", upload_copies.front().bufferRowLength);
         }
-        auto copy = upload_copies.front();
-        if (!copy.bufferRowLength) copy.bufferRowLength = copy.imageExtent.width;
-        if (!copy.bufferImageHeight) copy.bufferImageHeight = copy.imageExtent.height;
-        copy.imageExtent = vk::Extent3D{CfbMovieSurface::Width, CfbMovieSurface::Height, 1};
+        const auto copy = upload_copies.front();
         scheduler.Record([src_handle = src->Handle(), image = dst->GetImage(),
                           scratch = movie_surface.image, copy](vk::CommandBuffer cmd) {
             constexpr auto from = vk::ImageLayout::eTransferSrcOptimal;

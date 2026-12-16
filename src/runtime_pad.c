@@ -188,6 +188,7 @@ static ButtonMap pad_map={{
     {SDL_GAMEPAD_BUTTON_DPAD_LEFT,BTN_LEFT}, {SDL_GAMEPAD_BUTTON_DPAD_RIGHT,BTN_RIGHT},
 },15};
 static ButtonMap key_map;
+static bool keyboard_enabled=true;
 static CfbKeyMap keys;
 void runtime_pad_set_settings(const char *settings_file) { snprintf(keys_file,sizeof(keys_file),"%s",settings_file ? settings_file : ""); }
 
@@ -251,6 +252,8 @@ static void load_button_maps(void) {
     static bool loaded;
     if (loaded) return;
     loaded=true;
+    const char *keyboard=getenv("CFB_KEYBOARD_PAD");
+    keyboard_enabled=!keyboard || strcmp(keyboard,"0")!=0;
     load_key_map();
     CfbPadBindings saved;
     cfb_pad_bindings_load(keys_file,&saved);
@@ -344,7 +347,7 @@ static void sample_host(int slot, PadData *d) {
      * follows the keys only while one of them is held. */
     if (slot) return;
     bool k[SDL_SCANCODE_COUNT]={0};
-    sample_keyboard(k,d->timestamp);
+    if (keyboard_enabled) sample_keyboard(k,d->timestamp);
     uint32_t keyboard_buttons=0;
     for (size_t i=0;i<key_map.count;++i)
         if (k[key_map.entries[i].source]) keyboard_buttons|=key_map.entries[i].ps;
@@ -482,7 +485,7 @@ static uint32_t host_buttons(void) {
     if (g) for (size_t i=0;i<pad_map.count;++i)
         if (SDL_GetGamepadButton(g,(SDL_GamepadButton)pad_map.entries[i].source)) buttons|=pad_map.entries[i].ps;
     const bool *k=SDL_WasInit(SDL_INIT_VIDEO) ? SDL_GetKeyboardState(NULL) : NULL;
-    if (k) for (size_t i=0;i<key_map.count;++i) if (k[key_map.entries[i].source]) buttons|=key_map.entries[i].ps;
+    if (k && keyboard_enabled) for (size_t i=0;i<key_map.count;++i) if (k[key_map.entries[i].source]) buttons|=key_map.entries[i].ps;
     return buttons;
 }
 /* Buttons for the port's save list (sceSaveDataDialog), polled by the overlay every frame while

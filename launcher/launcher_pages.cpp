@@ -6,6 +6,7 @@
 #include "game_process.h"
 #include "localization/ui_text.h"
 #include "options.h"
+#include "performance.h"
 #include "render_resolution.h"
 #include "settings.h"
 
@@ -81,10 +82,43 @@ void PresentationRows(trg::Ui& ui) {
     ui.SliderInt("Sharpening strength", "How strong the sharpening is.", kSharpenStrengthKey, kDefaultSharpenStrength, 0,
                  100, "%d%%", 5);
     ImGui::EndDisabled();
+    ui.Heading("Movies and audio");
+    ui.Combo("Movie resolution",
+             "Use a local 720p video track when available. Match render uses it at 720p or below. "
+             "Original audio, subtitles and the game's 3D resolution are preserved.",
+             kMovieScaleKey, "original",
+             {{"original", "Original"}, {"match", "Match render"}, {"720p", "720p cache"}});
+    ui.Combo("Movie scaling", "Auto uses Vulkan on supported Intel GPUs. CPU restores the original canvas in software.",
+             kMovieScalerKey, "auto", {{"auto", "Auto (Vulkan)"}, {"cpu", "CPU"}});
+    ui.Combo("Original video decoder", "FFmpeg uses D3D11VA when available on Windows. Local 720p tracks use the CPU.",
+             kMovieDecoderKey, "auto", {{"auto", "Auto (D3D11VA)"}, {"cpu", "CPU"}, {"slice", "CPU (2 threads)"}});
+    ui.Toggle("Direct video transfer", "Copy compatible NV12 hardware frames directly to the game buffer.",
+              kMovieTransferKey, true, "Off", "On");
+    ui.Combo("Audio buffer", "More queued sound can absorb short stalls. Each block adds 5.3 ms at 256 samples. "
+             "Auto keeps eight on four-thread CPUs.", kAudioBufferKey, "auto",
+             {{"auto", "Auto"}, {"2", "2 blocks"}, {"8", "8 blocks"}, {"12", "12 blocks"}});
+    ui.Toggle("Fast stereo mix", "Combine volume and surround conversion in a single pass.",
+              kAudioMixKey, true, "Off", "On");
     ui.EndRows();
 }
 
 void GraphicsRows(trg::Ui& ui) {
+    if (ui.ConfirmRow("Intel N100", "Use 720p at a target of 30 FPS, Intel fixes and available 720p movie tracks.",
+                      "Use 720p", "Use a 1280x720 window, 30 FPS, Intel fixes and cached movies?", "Apply preset")) {
+        ApplyIntegratedGraphicsPreset(ui.settings());
+        ui.settings().SetInt(kWindowWidthKey, 1280);
+        ui.settings().SetInt(kWindowHeightKey, 720);
+        ui.settings().Set(kRenderResolutionKey, "720p");
+        ui.settings().Set(kMovieScaleKey, "match");
+        ui.settings().Set(kMovieScalerKey, "auto");
+        ui.settings().Set(kMovieDecoderKey, "auto");
+        ui.settings().Set(kAudioBufferKey, "auto");
+        ui.settings().Set(kIntelModeKey, "1");
+        ui.settings().Set(kIntelModelsKey, "fixed");
+        for (auto key : {kMovieTransferKey, kAudioMixKey, kIntelPreloadKey, kIntelPresentKey})
+            ui.settings().Set(key, "1");
+        ui.SetStatus("720p preset selected. Save to apply it at the next start.");
+    }
     if (ui.ConfirmRow("Integrated graphics", "Renders in a 960x540 window at a target of 30 FPS. Turns off SMAA, FSR 1 and RCAS.",
                       "Use 540p", "Use a 960x540 window and 30 FPS with SMAA, FSR 1 and RCAS off?", "Apply preset")) {
         ApplyIntegratedGraphicsPreset(ui.settings());
@@ -98,6 +132,17 @@ void GraphicsRows(trg::Ui& ui) {
     ui.Toggle("Anti-aliasing", kAntiAliasingHelp, kAntiAliasingKey, false, "Off", "SMAA");
     ui.Combo("Texture filtering", kAnisotropyHelp, kAnisotropyKey, "0",
              {{"0", "Game"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}});
+    ui.Heading("Intel integrated graphics");
+    ui.Combo("Flicker protection", "Standard protects texture and mesh uploads. Strict also limits binding reuse "
+             "and threaded recording. Auto selects Standard on four-thread Intel systems.",
+             kIntelModeKey, "auto", {{"auto", "Auto"}, {"1", "Standard"}, {"2", "Strict"}, {"0", "Off"}});
+    ui.Combo("Character models", "Isolate animated meshes in Babel, menus and story scenes. Strict also copies "
+             "the previous contents. Off can cause missing geometry.", kIntelModelsKey, "fixed",
+             {{"fixed", "Fixed"}, {"strict", "Strict"}, {"off", "Off"}});
+    ui.Toggle("Preload shaders", "Finish cached pipelines before movies on four-thread Intel systems.",
+              kIntelPreloadKey, true, "Off", "On");
+    ui.Toggle("Fast presentation", "Use direct copies at matching sizes and avoid oversized SDR buffers on Intel.",
+              kIntelPresentKey, true, "Off", "On");
     ui.EndRows();
 }
 
@@ -142,7 +187,8 @@ void ControllerRows(trg::Ui& ui, const std::vector<std::string>& controllers, co
     if (ui.ButtonRow("Controller mappings", kMappingHelp, "Open user folder") && open_mapping_folder) {
         open_mapping_folder();
     }
-    ui.Info("Keyboard", "Always on, together with the controller.");
+    ui.Toggle("Keyboard as controller", "Map the keyboard to player one alongside a physical controller.",
+              kKeyboardPadKey, true, "Off", "On");
 }
 
 PadBindingRequest ControllerBindingRows(trg::Ui& ui, int capturing) {

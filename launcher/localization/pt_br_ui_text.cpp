@@ -37,6 +37,52 @@ VSync	VSync
 Graphics card	Placa de vídeo
 Presentation	Apresentação
 Scaling and sharpening	Escala e nitidez
+Open folder	Abrir pasta
+720p movie cache	Cache de vídeos 720p
+Open the private cache. Missing tracks play from the original game files.	Abre o cache privado. Se faltar um vídeo, o jogo usa o arquivo original.
+Could not open the movie cache.	Não foi possível abrir o cache de vídeos.
+Movies and audio	Vídeos e áudio
+Movie resolution	Resolução dos vídeos
+Use a local 720p video track when available. Match render uses it at 720p or below. Original audio, subtitles and the game's 3D resolution are preserved.	Usa uma cópia local em 720p quando disponível. A opção Seguir renderização usa a cópia em 720p ou menos. Preserva o áudio original, as legendas e a resolução 3D.
+Original	Original do jogo
+Match render	Seguir renderização
+720p cache	Cache 720p
+Movie scaling	Escala de vídeo
+Auto uses Vulkan on supported Intel GPUs. CPU restores the original canvas in software.	O modo automático usa Vulkan em GPUs Intel compatíveis. O modo CPU restaura o tamanho original por software.
+Auto (Vulkan)	Automático (Vulkan)
+CPU	Processador
+Original video decoder	Decodificador original
+FFmpeg uses D3D11VA when available on Windows. Local 720p tracks use the CPU.	O FFmpeg usa D3D11VA quando disponível no Windows. As cópias locais em 720p usam a CPU.
+Auto (D3D11VA)	Automático (D3D11VA)
+CPU (2 threads)	CPU (duas threads)
+Direct video transfer	Transferência direta
+Copy compatible NV12 hardware frames directly to the game buffer.	Copia os quadros NV12 compatíveis diretamente da GPU para o buffer do jogo.
+Audio buffer	Buffer de áudio
+More queued sound can absorb short stalls. Each block adds 5.3 ms at 256 samples. Auto keeps eight on four-thread CPUs.	Uma fila maior pode compensar pausas curtas. Cada bloco de 256 amostras adiciona 5,3 ms. O modo automático reserva oito em CPUs com quatro threads.
+Auto	Automático
+2 blocks	2 blocos
+8 blocks	8 blocos
+12 blocks	12 blocos
+Fast stereo mix	Mixagem estéreo rápida
+Combine volume and surround conversion in a single pass.	Combina o ajuste de volume e a conversão de som surround em uma passagem.
+Intel N100	Perfil Intel N100
+Use 720p at a target of 30 FPS, Intel fixes and available 720p movie tracks.	Usa 720p com meta de 30 FPS, correções para Intel e vídeos locais disponíveis em 720p.
+Use 720p	Usar 720p
+Use a 1280x720 window, 30 FPS, Intel fixes and cached movies?	Usar janela de 1280x720, 30 FPS, correções para Intel e vídeos em cache?
+720p preset selected. Save to apply it at the next start.	Perfil de 720p selecionado. Salve para aplicar na próxima inicialização.
+Intel integrated graphics	Gráficos integrados Intel
+Flicker protection	Reduzir cintilação
+Standard protects texture and mesh uploads. Strict also limits binding reuse and threaded recording. Auto selects Standard on four-thread Intel systems.	O modo padrão protege o envio de texturas e malhas. O modo estrito também limita a reutilização de vínculos e a gravação em várias threads. O automático usa o padrão em sistemas Intel com quatro threads.
+Standard	Padrão
+Strict	Estrito
+Character models	Modelos dos personagens
+Isolate animated meshes in Babel, menus and story scenes. Strict also copies the previous contents. Off can cause missing geometry.	Isola as malhas animadas em Babel, nos menus e na história. O modo estrito também copia o conteúdo anterior. Desativar pode causar falhas nos modelos.
+Preload shaders	Pré-carregar shaders
+Finish cached pipelines before movies on four-thread Intel systems.	Conclui a preparação dos pipelines em cache antes dos vídeos em sistemas Intel com quatro threads.
+Fast presentation	Apresentação rápida
+Use direct copies at matching sizes and avoid oversized SDR buffers on Intel.	Usa cópias diretas para tamanhos iguais e evita buffers SDR grandes demais em GPUs Intel.
+Keyboard as controller	Teclado como controle
+Map the keyboard to player one alongside a physical controller.	Usa o teclado junto com um controle físico para o primeiro jogador.
 Upscaling	Upscaling
 Sharpening	Nitidez
 Sharpening strength	Intensidade da nitidez

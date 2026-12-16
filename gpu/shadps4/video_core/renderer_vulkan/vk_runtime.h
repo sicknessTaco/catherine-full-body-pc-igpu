@@ -67,7 +67,7 @@ public:
         u64 resume = 0;
     };
     void UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
-                     std::span<const vk::BufferImageCopy> upload_copies);
+                     std::span<const vk::BufferImageCopy> upload_copies, bool movie);
     void DownloadImage(VideoCore::Image* src, const VideoCore::Buffer* dst,
                        std::span<const vk::BufferImageCopy> download_copies);
 

@@ -1276,7 +1276,11 @@ void Rasterizer::DispatchDirect() {
 // intermittently fetch outliers if either side uses direct arena descriptors.
 // Keep the guest shader and isolate both its inputs and output per dispatch.
 static bool StageSkinning(const Instance& instance, const Shader::Info& cs) {
-    return cs.sw_stage == Shader::SwStage::Compute && CfbSkinning::OutputStride(cs.pgm_hash) != 0 &&
+    static const bool enabled = [] {
+        const auto* value = std::getenv("CFB_SKIN_MODE");
+        return !value || std::string_view{value} != "off";
+    }();
+    return enabled && cs.sw_stage == Shader::SwStage::Compute && CfbSkinning::OutputStride(cs.pgm_hash) != 0 &&
            cs.buffers.size() == 4 && cs.buffers[3].is_written &&
            instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows &&
            instance.IsIntegrated();

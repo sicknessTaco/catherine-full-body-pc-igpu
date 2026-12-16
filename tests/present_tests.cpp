@@ -15,6 +15,8 @@
 #include "cfb_online_prompt_layout.h"
 #include "cfb_present.h"
 #include "cfb_skinning.h"
+#include "cfb_counter_tile.h"
+#include "../src/cfb_movie_surface.h"
 #include "common/thread.h"
 
 namespace {
@@ -512,9 +514,18 @@ void TestProductionWiring() {
     CHECK(presenter.find("swapchain.AcquireNextImage(") == std::string::npos);
 
     const std::string overlay = ReadSource("gpu/shim/cfb_overlay.cpp");
-    const std::string visible = FunctionBody(overlay, "bool Visible()");
+    const std::string visible = FunctionBody(overlay, "bool Visible(bool include_counter)");
     CHECK(InOrder(visible, "runtime_online_menu_view(&online_view)", "return online_shown ||"));
-    CHECK(InOrder(FunctionBody(presenter, "void Presenter::Present("), "CfbOverlay::Visible()", "if (ui) {"));
+    CHECK(visible.find("(include_counter && s.show_fps)") != std::string::npos);
+    const auto drawing = FunctionBody(presenter, "void Presenter::Present(");
+    CHECK(InOrder(drawing, "CfbOverlay::Visible(!tile)", "if (!ui && tile)"));
+    CHECK(InOrder(drawing, "CfbOverlay::CopyCounter(", "if (ui) {"));
+    CHECK(InOrder(drawing, "if (ui) {", "CfbOverlay::Render("));
+    const auto copy_counter = FunctionBody(overlay, "bool CopyCounter(");
+    CHECK(InOrder(copy_counter, "commands.pipelineBarrier(", "commands.copyBufferToImage("));
+    CHECK(copy_counter.find("submit_mutex") == std::string::npos &&
+          copy_counter.find("beginRendering") == std::string::npos);
+    CHECK(copy_counter.find("scheduler.DeferOperation(") != std::string::npos);
     CHECK(InOrder(FunctionBody(presenter, "void Presenter::PresentLoadingFrame()"), "CfbOverlay::Visible()",
                   "CfbOverlay::Render("));
 
@@ -543,6 +554,26 @@ void TestSkinningCoverage() {
     CHECK(CfbSkinning::OutputStride(0) == 0);
     CHECK(CfbSkinning::OutputStride(0x143e18da1ULL) == 0);
     CHECK(FullOverwrite(1, 28, 1, 1, 1, 64, 1, 1));
+    using namespace CfbCounterTile;
+    CHECK(FontHeight(1080, 100) == 18 && FontHeight(720, 100) == 14);
+    CHECK(FontHeight(0, 0) == 12 && FontHeight(UINT32_MAX, 1000) == 48);
+    CHECK(SupportedLabel("30 FPS  33.3 ms  (simulation 60, 144 presented)"));
+    CHECK(!SupportedLabel("") && !SupportedLabel("30\nFPS") && !SupportedLabel(std::string(100, '0')));
+    CHECK(Color(1, 2, 3, true) == 0xff010203u && Color(1, 2, 3, false) == 0xff030201u);
+    CHECK(!Place(100, 50, 101, 5, 0, 1) && !Place(100, 5, 50, 5, 1, 1));
+    CHECK(!Place(0, 0, 1, 1, 0, 0) && !Place(720, 480, 90, 20, UINT32_MAX, 0));
+    for (int corner = 0; corner < 4; ++corner) {
+        const auto tile = Place(1920, 1080, 150, 30, 18, corner);
+        CHECK(tile && tile.x == (corner & 1 ? 1752u : 18u) && tile.y == (corner & 2 ? 1032u : 18u));
+    }
+    using CfbMovieSurface::UploadBytes;
+    constexpr unsigned full = 1920 * 1088 * 4;
+    CHECK(UploadBytes(full, false, 0, 1920) == (719 * 1920 + 1280) * 4);
+    CHECK(UploadBytes(full, false, 256, 2048) == 256 + (719 * 2048 + 1280) * 4);
+    CHECK(UploadBytes(full, true, 0, 1920) == full);
+    CHECK(UploadBytes(full, false, 0, 0) == full);
+    CHECK(UploadBytes(full, false, 0, UINT32_MAX) == full);
+    CHECK(UploadBytes(full, false, UINT64_MAX, 1920) == full);
     CHECK(FullOverwrite(64, 1792, 1, 1, 1, 64, 1, 1));
     CHECK(FullOverwrite(65, 1820, 2, 1, 1, 64, 1, 1));
     CHECK(!FullOverwrite(0, 0, 0, 1, 1, 64, 1, 1));

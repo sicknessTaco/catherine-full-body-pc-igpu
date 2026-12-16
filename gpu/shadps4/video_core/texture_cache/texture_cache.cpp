@@ -5,6 +5,7 @@
 #include "video_core/amdgpu/liverpool.h"
 
 #include "cfb_toggles.h"
+#include "cfb_movie_surface.h"
 #include "common/assert.h"
 #include "common/debug.h"
 #include "common/div_ceil.h"
@@ -1256,7 +1257,6 @@ void TextureCache::RefreshImage(Image& image) {
     const bool is_gpu_modified = True(image.flags & ImageFlagBits::GpuModified);
     const bool is_gpu_dirty = True(image.flags & ImageFlagBits::GpuDirty);
 
-    CfbStats::image_upload_bytes.fetch_add(image.info.guest_size, std::memory_order_relaxed);
     boost::container::small_vector<vk::BufferImageCopy, 14> image_copies;
     for (u32 m = 0; m < num_mips; m++) {
         const u32 width = std::max(image.info.size.width >> m, 1u);
@@ -1299,14 +1299,33 @@ void TextureCache::RefreshImage(Image& image) {
 
     scheduler.EndRendering();
 
+    // CRI retains the original RGBA texture and UVs. Decide once before
+    // staging so that a simultaneous decoder reset cannot change the region.
+    const bool movie = image.info.size.width == CfbMovieSurface::CanvasW &&
+                       image.info.size.height == CfbMovieSurface::CanvasH &&
+                       image.info.pixel_format == vk::Format::eR8G8B8A8Unorm &&
+                       num_mips == 1 && num_layers == 1 && image.info.num_samples == 1 &&
+                       image_copies.size() == 1 && image_copies[0].imageOffset == vk::Offset3D{} &&
+                       image_copies[0].imageExtent == vk::Extent3D{1920, 1088, 1} &&
+                       CfbMovieSurface::direct_streams.load() == 1;
+    u32 bytes = image.info.guest_size;
+    if (movie) {
+        auto& copy = image_copies.front();
+        if (!copy.bufferRowLength) copy.bufferRowLength = copy.imageExtent.width;
+        if (!copy.bufferImageHeight) copy.bufferImageHeight = copy.imageExtent.height;
+        bytes = CfbMovieSurface::UploadBytes(bytes, image.info.props.is_tiled, copy.bufferOffset,
+                                             copy.bufferRowLength);
+        copy.imageExtent = vk::Extent3D{CfbMovieSurface::Width, CfbMovieSurface::Height, 1};
+    }
+    CfbStats::image_upload_bytes.fetch_add(bytes, std::memory_order_relaxed);
     const auto [in_buffer, in_offset] =
-        buffer_cache.ObtainBufferForImage(image.info.guest_address, image.info.guest_size);
+        buffer_cache.ObtainBufferForImage(image.info.guest_address, bytes);
     const auto [buffer, offset] = tile_manager.DetileImage(in_buffer, in_offset, image.info);
     for (auto& copy : image_copies) {
         copy.bufferOffset += offset;
     }
 
-    runtime.UploadImage(&image, buffer, image_copies);
+    runtime.UploadImage(&image, buffer, image_copies, movie);
 }
 
 vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sampler,

@@ -39,7 +39,7 @@ typedef struct {
     uint64_t last_output_us;
     pthread_mutex_t lock;
     FILE *dump;                     /* CFB_AUDIO_DUMP: raw converted PCM per port */
-    int stats;
+    int stats, reference_mix;
     uint64_t stat_start_ns, stat_last_ns, stat_max_gap_ns; /* CFB_AUDIO_STATS */
     unsigned stat_starved, stat_buffers; int stat_min_queued;
     unsigned stat_bursts, stat_repeat, stat_silent, stat_signal_repeat;
@@ -117,7 +117,7 @@ static size_t convert_audio(const Port *p, const void *data, unsigned char *out)
         gain[c]=(float)p->volume[c]/VOLUME_0DB;
         unity &= p->volume[c]==VOLUME_0DB;
     }
-    if (p->downmix && p->is_float) {
+    if (p->downmix && p->is_float && !p->reference_mix) {
         const int back=p->std_layout ? 4 : 6, side=p->std_layout ? 6 : 4;
         for (size_t f=0;f<frames;++f) {
             float s[8], lr[2];
@@ -184,6 +184,12 @@ static ABI int32_t audio_open(int32_t user, int32_t type, int32_t index, uint32_
     /* At 256 samples a 10.7 ms reserve can disappear in one delayed WASAPI wake-up.
        Allow 42.7 ms on small CPUs to cover measured 35-40 ms scheduler gaps. */
     p->reserve=p->frames<=256 && SDL_GetNumLogicalCPUCores()<=4 ? 8 : 2;
+    const char *reserve=getenv("CFB_AUDIO_RESERVE");
+    if (p->frames<=256 && reserve &&
+        (!strcmp(reserve,"2") || !strcmp(reserve,"8") || !strcmp(reserve,"12")))
+        p->reserve=atoi(reserve);
+    const char *fast=getenv("CFB_AUDIO_FAST_MIX");
+    p->reference_mix=fast && !strcmp(fast,"0");
     for (int c=0;c<8;++c) p->volume[c]=VOLUME_0DB;
     if (sdl_audio()) {
         SDL_AudioSpec device; int device_frames;

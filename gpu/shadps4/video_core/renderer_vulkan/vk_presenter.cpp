@@ -33,6 +33,7 @@
 #include <cmath>
 #include <csetjmp>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -50,6 +51,14 @@
 #endif
 
 namespace Vulkan {
+
+static bool IntelFastPresentation() {
+    static const bool enabled = [] {
+        const auto* value = std::getenv("CFB_INTEL_PRESENT");
+        return !value || *value != '0';
+    }();
+    return enabled;
+}
 
 bool CanBlitToSwapchain(const vk::PhysicalDevice physical_device, vk::Format format) {
     const vk::FormatProperties props{physical_device.getFormatProperties(format)};
@@ -170,7 +179,8 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
     // the progress); when that cannot start, a loading screen shows the warm-up instead of a black window.
     // On four-thread Intel systems the compiler competes with the movie decoder
     // and audio mixer. Finish known pipelines on the loading screen, never skip a draw.
-    const bool preload = instance.IsIntegrated() &&
+    const auto* mode = std::getenv("CFB_INTEL_PRELOAD");
+    const bool preload = (!mode || *mode != '0') && instance.IsIntegrated() &&
                          instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows &&
                          CfbThreads::Available() <= 4;
     if (!preload && rasterizer->GetPipelineCache().StartBackgroundWarmUp()) {
@@ -666,7 +676,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         // RecreateFrame uses the swapchain format. A full 1:1 SDR transfer
         // needs no sampling or colour conversion. Keep the linear blit for
         // any fit, stretch or upscaling that changes the pixel grid.
-        if (covers_all && frame->width == extent.width && frame->height == extent.height &&
+        if (IntelFastPresentation() && covers_all && frame->width == extent.width && frame->height == extent.height &&
             !frame->is_hdr && instance.IsIntegrated() &&
             instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows) {
             const vk::ImageCopy copy{
@@ -681,7 +691,15 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
                              vk::ImageLayout::eTransferDstOptimal, blit, vk::Filter::eLinear);
         }
         // The runtime UI (dialogs, loading note, frame counter) over the frame, at display resolution.
-        const bool ui = CfbOverlay::Visible();
+        // A counter alone must not turn a transfer-only Intel present into
+        // a full swapchain render pass, or submit ImGui font uploads.
+        const bool tile = present_settings.show_fps && !frame->is_hdr && instance.IsIntegrated() &&
+                          instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows;
+        bool ui = CfbOverlay::Visible(!tile);
+        if (!ui && tile) {
+            ui = !CfbOverlay::CopyCounter(cmdbuf, swapchain_image, swapchain.GetSurfaceFormat().format,
+                                          extent, present_scheduler);
+        }
         const std::array post_barriers{
             vk::ImageMemoryBarrier{
                 .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
@@ -803,7 +821,7 @@ Frame* Presenter::GetRenderFrame(vk::Extent2D source) {
     u32 expected_width = u32(expected_size), expected_height = u32(expected_size >> 32);
     // On Intel UMA avoid a display-sized intermediate for plain SDR upscaling.
     // The final linear blit scales the gamma-corrected frame, the overlay stays native.
-    if (source.width && source.height && source.width < expected_width &&
+    if (IntelFastPresentation() && source.width && source.height && source.width < expected_width &&
         source.height < expected_height && !swapchain.GetHDR() &&
         !fsr_settings.enable && !fsr_settings.use_rcas && instance.IsIntegrated() &&
         instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows) {

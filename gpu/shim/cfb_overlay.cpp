@@ -16,6 +16,7 @@
 
 #include <SDL3/SDL.h>
 #include "cfb_accent.h"
+#include "cfb_counter_tile.h"
 #include "cfb_online_prompt_layout.h"
 #include "cfb_online_view.h"
 #include "cfb_settings.h"
@@ -29,6 +30,19 @@
 #include "video_core/texture_cache/image.h"
 
 #include <vk_mem_alloc.h>
+
+// Private CPU font rasterizer for the transfer-only Intel FPS tile. Uses
+// the same embedded font as the rest of the UI, without touching its atlas.
+#define STBRP_STATIC
+#define STB_RECT_PACK_IMPLEMENTATION
+#include "imstb_rectpack.h"
+#undef STB_RECT_PACK_IMPLEMENTATION
+#undef STBRP_STATIC
+#define STBTT_STATIC
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "imstb_truetype.h"
+#undef STB_TRUETYPE_IMPLEMENTATION
+#undef STBTT_STATIC
 
 // DejaVu Sans (Cyrillic), embedded (third_party/fonts, Bitstream Vera license).
 #ifdef _WIN32
@@ -125,11 +139,11 @@ ToastIcon* toast_icon = nullptr;
 u64 toast_serial = 0;
 
 std::chrono::steady_clock::time_point last_render{};
-std::string counter_text; // guarded by imgui_mutex; empty until measured
+std::string counter_text; // presentation thread only, empty until measured
 
 std::atomic<u64> presented_frames{0}, repeated_frames{0}, guest_flips{0};
 
-// Present thread, imgui_mutex held: the frame counter's rates over the last half second or more.
+// Present thread: the frame counter's rates over the last half second or more.
 void UpdateCounterText(std::chrono::steady_clock::time_point now) {
     static std::chrono::steady_clock::time_point start = now;
     static CfbFrameReport::Counters from = FrameCounters();
@@ -827,12 +841,125 @@ void SetLoading(bool active, u32 done, u32 total) {
     loading = active;
 }
 
-bool Visible() {
+bool Visible(bool include_counter) {
     if (!initialized) return false;
     online_shown = runtime_online_menu_view && runtime_online_menu_view(&online_view);
     const auto& s = CfbSettings::Get();
     return online_shown || loading || background_total || text_entry_active || choice_active ||
-           choice_retiring || s.show_fps || toast_queue.Busy();
+           choice_retiring || (include_counter && s.show_fps) || toast_queue.Busy();
+}
+
+namespace {
+struct CounterBuffer {
+    VkBuffer buffer{};
+    VmaAllocation allocation{};
+    unsigned width{}, height{}, size{};
+    bool bgra{};
+    std::string label;
+};
+CounterBuffer counter_buffer; // presentation thread only
+
+bool MakeCounterBuffer(CounterBuffer& out, unsigned size, bool bgra) {
+    if (!CfbCounterTile::SupportedLabel(counter_text)) return false;
+    stbtt_fontinfo font{};
+    if (!stbtt_InitFont(&font, cfb_font_ttf, 0)) return false;
+    const float scale = stbtt_ScaleForPixelHeight(&font, float(size));
+    int ascent{};
+    stbtt_GetFontVMetrics(&font, &ascent, nullptr, nullptr);
+    const int pad = int(size / 3);
+    const int baseline = pad + int(std::round(float(ascent) * scale));
+    const auto advance = [&](int code) {
+        int width{};
+        stbtt_GetCodepointHMetrics(&font, code, &width, nullptr);
+        return int(std::round(float(width) * scale));
+    };
+    int width = 4 * pad;
+    for (unsigned char ch : counter_text) width += advance(ch);
+    const int height = int(size) + 2 * pad;
+    if (width <= 0 || width > 4096 || height <= 0 || height > 96) return false;
+    std::vector<unsigned char> mask(size_t(width) * height);
+    int x = 2 * pad;
+    for (unsigned char ch : counter_text) {
+        int l{}, t{}, r{}, b{};
+        stbtt_GetCodepointBitmapBox(&font, ch, scale, scale, &l, &t, &r, &b);
+        if (x + l < 0 || x + r > width || baseline + t < 0 || baseline + b > height) return false;
+        if (r > l && b > t)
+            stbtt_MakeCodepointBitmap(&font, mask.data() + (baseline + t) * width + x + l, r - l,
+                                      b - t, width, scale, scale, ch);
+        x += advance(ch);
+    }
+    // Each distinct label gets an immutable transfer source. The previous
+    // label may still be referenced by an earlier, unfinished presentation.
+    out = {VK_NULL_HANDLE, {}, unsigned(width), unsigned(height), size, bgra, counter_text};
+    const auto allocator = vulkan_instance->GetAllocator();
+    VkBufferCreateInfo ci{};
+    ci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    ci.size = mask.size() * sizeof(u32);
+    ci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    VmaAllocationCreateInfo ai{};
+    ai.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+    ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+    VmaAllocationInfo info{};
+    if (vmaCreateBuffer(allocator, &ci, &ai, &out.buffer, &out.allocation, &info) != VK_SUCCESS)
+        return false;
+    auto* pixels = static_cast<u32*>(info.pMappedData);
+    if (pixels) {
+        using CfbCounterTile::Color;
+        for (int y = 0; y < height; ++y) {
+            for (int col = 0; col < width; ++col) {
+                const int i = y * width + col;
+                const unsigned a = mask[i];
+                const auto tint = [a](unsigned base) { return base + ((255 - base) * a + 127) / 255; };
+                pixels[i] = col < std::max(2, pad / 2)
+                    ? Color(cfb::kAccentHotRed, cfb::kAccentHotGreen, cfb::kAccentHotBlue, bgra)
+                    : Color(tint(7), tint(10), tint(22), bgra);
+            }
+        }
+        if (vmaFlushAllocation(allocator, out.allocation, 0, VK_WHOLE_SIZE) == VK_SUCCESS) return true;
+    }
+    vmaDestroyBuffer(allocator, out.buffer, out.allocation);
+    return false;
+}
+} // namespace
+
+bool CopyCounter(vk::CommandBuffer commands, vk::Image image, vk::Format format,
+                 vk::Extent2D extent, Vulkan::Scheduler& scheduler) {
+    if (!initialized || !vulkan_instance) return true;
+    const bool bgra = format == vk::Format::eB8G8R8A8Unorm;
+    if (!bgra && format != vk::Format::eR8G8B8A8Unorm) return false;
+    const auto& settings = CfbSettings::Get();
+    const auto size = CfbCounterTile::FontHeight(extent.height, settings.overlay_scale);
+    UpdateCounterText(std::chrono::steady_clock::now());
+    if (counter_text.empty()) return true;
+    auto& cached = counter_buffer;
+    if (cached.label != counter_text || cached.size != size || cached.bgra != bgra) {
+        CounterBuffer next;
+        if (!MakeCounterBuffer(next, size, bgra)) return false;
+        if (cached.buffer) {
+            scheduler.DeferOperation([allocator = vulkan_instance->GetAllocator(), buffer = cached.buffer,
+                                      allocation = cached.allocation] {
+                vmaDestroyBuffer(allocator, buffer, allocation);
+            });
+        } else {
+            std::printf("FPS counter: Intel SDR transfer, %ux%u tile\n", next.width, next.height);
+        }
+        cached = std::move(next);
+    }
+    const auto rect = CfbCounterTile::Place(extent.width, extent.height, cached.width, cached.height,
+                                            size, settings.overlay_corner);
+    if (!rect) return false;
+    // The preceding frame copy or blit also wrote these pixels.
+    const vk::MemoryBarrier ready{.srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+                                  .dstAccessMask = vk::AccessFlagBits::eTransferWrite};
+    commands.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eTransfer,
+                             {}, ready, {}, {});
+    commands.copyBufferToImage(cached.buffer, image, vk::ImageLayout::eTransferDstOptimal,
+                               vk::BufferImageCopy{
+                                   .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+                                   .imageOffset = {int(rect.x), int(rect.y), 0},
+                                   .imageExtent = {rect.width, rect.height, 1},
+                               });
+    return true;
 }
 
 void SetDisplayScale(float scale) {
@@ -902,6 +1029,10 @@ void PostTrophy(int id, int grade, const std::string& name, const std::string& i
 
 void Shutdown() {
     std::scoped_lock lock{imgui_mutex};
+    if (counter_buffer.buffer) {
+        vmaDestroyBuffer(vulkan_instance->GetAllocator(), counter_buffer.buffer, counter_buffer.allocation);
+        counter_buffer = {};
+    }
     toast_queue.Clear();
     if (ToastIcon* icon = std::exchange(toast_icon, nullptr)) {
         ImGui_ImplVulkan_RemoveTexture(icon->set);

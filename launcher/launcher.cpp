@@ -43,6 +43,7 @@
 #include "header_art.h"
 #include "host.h"
 #include "launcher_pages.h"
+#include "performance.h"
 #include "launcher_quit.h"
 #include "launcher_theme.h"
 #include "localization/ui_text.h"
@@ -994,6 +995,24 @@ private:
         GraphicsCardCombo(ui);
         ui.Toggle("VSync", kVSyncHelp, kVSyncKey, true, "Off", "On");
         PresentationRows(ui);
+        const auto cache = settings_.file().parent_path().parent_path() / kMovieDirectory;
+        if (movie_count_ < 0 || ImGui::GetTime() >= movie_rescan_) {
+            movie_count_ = 0;
+            movie_rescan_ = ImGui::GetTime() + 5.0;
+            std::error_code ec;
+            for (std::filesystem::directory_iterator it(cache, ec), end; !ec && it != end; it.increment(ec)) {
+                if (it->path().extension() == ".cfbv" && it->is_regular_file(ec)) ++movie_count_;
+            }
+        }
+        const auto label = std::string(Tr("Open folder")) + " (" + std::to_string(movie_count_) + ")";
+        if (ui.ButtonRow("720p movie cache", "Open the private cache. Missing tracks play from the original game files.",
+                         label.c_str())) {
+            std::error_code ec;
+            std::filesystem::create_directories(cache, ec);
+            if (ec) ui.SetStatus("Could not open the movie cache.");
+            else trg::OpenInFileManager(Utf8(cache));
+        }
+        ui.EndRows();
     }
 
     void WindowSizeCombo() {
@@ -1221,6 +1240,8 @@ private:
 
     const CfbLauncherConfig& config_;
     LauncherSettings& settings_;
+    int movie_count_ = -1;
+    double movie_rescan_ = 0;
     GamePaths paths_;
     GameFileState files_;
     const GameBuild* build_ = nullptr;

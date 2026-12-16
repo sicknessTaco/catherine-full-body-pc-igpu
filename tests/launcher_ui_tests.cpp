@@ -41,6 +41,7 @@
 #include "game_process.h"
 #include "header_art.h"
 #include "launcher_pages.h"
+#include "performance.h"
 #include "launcher_theme.h"
 
 #include "launcher_quit.h"
@@ -2551,8 +2552,11 @@ void TestSettingsPages() {
     if (temp.path.empty()) {
         return;
     }
-    const std::set<std::string> display = {kPresentationKey, kUpscaleKey, kSharpenKey, kSharpenStrengthKey};
-    const std::set<std::string> graphics = {kRenderResolutionKey, kAntiAliasingKey, kAnisotropyKey};
+    const std::set<std::string> display = {kPresentationKey, kUpscaleKey, kSharpenKey, kSharpenStrengthKey,
+                                          kMovieScaleKey, kMovieScalerKey, kMovieDecoderKey, kMovieTransferKey,
+                                          kAudioBufferKey, kAudioMixKey};
+    const std::set<std::string> graphics = {kRenderResolutionKey, kAntiAliasingKey, kAnisotropyKey,
+                                           kIntelModeKey, kIntelModelsKey, kIntelPreloadKey, kIntelPresentKey};
     // The readouts moved here from Graphics keep their keys, so earlier choices stay as they were.
     const std::set<std::string> gameplay = {kFrameRateKey,    kTextLanguageKey,        kFpsInTitleKey,
                                             kResolutionInTitleKey, kFrameCounterKey,   kSkipIntroKey,
@@ -2616,8 +2620,8 @@ void TestSettingsPages() {
         ui.GoTo(3);
         walk = WalkPage(ui);
         CheckLayout(ui, walk, "Controls");
-        // Controller prompts' next choice after Automatic is Xbox; nothing else on the page is a setting.
-        CHECK(walk.changed == std::set<std::string>{kControllerPromptsKey});
+        // The keyboard can also be detached independently of controller prompts.
+        CHECK((walk.changed == std::set<std::string>{kControllerPromptsKey, kKeyboardPadKey}));
         CHECK(ui.settings().Get(kControllerPromptsKey, "") == "xbox");
         CHECK(ui.folder_opens >= 1);
 
@@ -2633,6 +2637,10 @@ void TestSettingsPages() {
         CHECK(core.anisotropy == reloaded.GetInt(kAnisotropyKey, 0) && core.anisotropy == 2);
         CHECK(core.show_fps && core.show_fps_title && core.show_resolution_title);
         CHECK(reloaded.Get(kControllerPromptsKey, "") == "xbox");
+        // This walk presses both buttons of the Off / On choice, finishing on On.
+        CHECK(reloaded.Get(kKeyboardPadKey, "") == "1" && reloaded.GetBool(kKeyboardPadKey, false));
+        CHECK(reloaded.Get(kMovieScaleKey, "") == "match" && reloaded.Get(kMovieDecoderKey, "") == "cpu");
+        CHECK(reloaded.Get(kIntelModeKey, "") == "1" && reloaded.Get(kIntelModelsKey, "") == "strict");
         CHECK(cfb_text_language(Utf8(file).c_str()) == 1 && cfb_text_language_is_pt_br(Utf8(file).c_str()) == 1 &&
               SystemLanguageOf(reloaded.Get(kTextLanguageKey, "")) == 1);
         CHECK(reloaded.Get(kRenderResolutionKey, "") == "480p" && cfb_render_resolution(Utf8(file).c_str()) == 1);

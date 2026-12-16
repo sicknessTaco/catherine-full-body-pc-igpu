@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <fstream>
 #include <initializer_list>
@@ -16,6 +17,7 @@
 #include "cfb_pad_bindings.h"
 #include "cfb_launcher.h"
 #include "online_settings.h"
+#include "performance.h"
 #include "render_resolution.h"
 #include "utf8.h"
 
@@ -32,6 +34,17 @@ constexpr ManagedSetting kBaseSettings[] = {
     {kGraphicsCardKey, ""},
     {kPresentationKey, "letterbox"},
     {kUpscaleKey, "0"},
+    {kMovieScaleKey, "original"},
+    {kMovieScalerKey, "auto"},
+    {kMovieDecoderKey, "auto"},
+    {kMovieTransferKey, "1"},
+    {kAudioBufferKey, "auto"},
+    {kAudioMixKey, "1"},
+    {kIntelModeKey, "auto"},
+    {kIntelModelsKey, "fixed"},
+    {kIntelPreloadKey, "1"},
+    {kIntelPresentKey, "1"},
+    {kKeyboardPadKey, "1"},
     {kSharpenKey, "0"},
     {kSharpenStrengthKey, "75"},
     {kAntiAliasingKey, "0"},
@@ -151,6 +164,12 @@ bool IsValidSetting(std::string_view key, std::string_view value) {
     if (key == kPresentationKey) {
         return one_of({"letterbox", "stretch"});
     }
+    if (key == kMovieScaleKey) return one_of({"original", "match", "720p"});
+    if (key == kMovieScalerKey) return one_of({"auto", "cpu"});
+    if (key == kMovieDecoderKey) return one_of({"auto", "cpu", "slice"});
+    if (key == kAudioBufferKey) return one_of({"auto", "2", "8", "12"});
+    if (key == kIntelModeKey) return one_of({"auto", "0", "1", "2"});
+    if (key == kIntelModelsKey) return one_of({"fixed", "strict", "off"});
     if (key == kTextLanguageKey) {
         return std::any_of(std::begin(kTextLanguages), std::end(kTextLanguages),
                            [&](const TextLanguage& language) { return language.key == value; });
@@ -175,7 +194,9 @@ bool IsValidSetting(std::string_view key, std::string_view value) {
         const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), strength);
         return error == std::errc() && end == value.data() + value.size() && strength >= 0 && strength <= 100;
     }
-    if (key == kUpscaleKey || key == kSharpenKey || key == kAntiAliasingKey || key == kFrameCounterKey ||
+    if (key == kMovieTransferKey || key == kAudioMixKey || key == kIntelPreloadKey ||
+        key == kIntelPresentKey || key == kKeyboardPadKey ||
+        key == kUpscaleKey || key == kSharpenKey || key == kAntiAliasingKey || key == kFrameCounterKey ||
         key == kFpsInTitleKey || key == kResolutionInTitleKey ||
         key == kVSyncKey || key == kShowLauncherKey || key == kDetailedLoggingKey || key == kAllowOverlayProgramsKey ||
         key == kSkipIntroKey || key == kEnableDlcContentKey || key == kTrophyNotificationsKey) {
@@ -317,6 +338,41 @@ extern "C" int cfb_text_language_is_pt_br(const char* settings_file) {
     }
     const LauncherSettings settings(PathFromUtf8(settings_file));
     return IsPortugueseBrazil(settings.Get(kTextLanguageKey, kDefaultTextLanguage)) ? 1 : 0;
+}
+
+extern "C" void cfb_apply_performance_settings(const char* settings_file) {
+    using namespace cfb;
+    if (!settings_file || !*settings_file) return;
+    const auto file = PathFromUtf8(settings_file);
+    const LauncherSettings settings(file);
+    const auto apply = [](const char* key, const std::string& value) {
+        if (std::getenv(key)) return;
+#ifdef _WIN32
+        const int error = _putenv_s(key, value.c_str());
+#else
+        const int error = setenv(key, value.c_str(), 0);
+#endif
+        if (error) std::fprintf(stderr, "Could not apply %s\n", key);
+    };
+    const auto movie = settings.Get(kMovieScaleKey, "original");
+    const auto resolution = settings.Get(kRenderResolutionKey, kNativeResolution);
+    const bool small = cfb_resolutions[cfb_resolution_index(resolution.c_str())].height <= 720;
+    if (movie == "720p" || (movie == "match" && small)) {
+        apply("CFB_MOVIE_CACHE", Utf8(file.parent_path().parent_path() / kMovieDirectory));
+    }
+    const auto compat = settings.Get(kIntelModeKey, "auto");
+    if (compat != "auto") apply("CFB_INTEL_COMPAT", compat);
+    const auto models = settings.Get(kIntelModelsKey, "fixed");
+    if (models == "strict") apply("CFB_SKIN_PREFILL", "1");
+    if (models == "off") apply("CFB_SKIN_MODE", "off");
+    apply("CFB_VIDEO_DECODER", settings.Get(kMovieDecoderKey, "auto"));
+    apply("CFB_MOVIE_SCALER", settings.Get(kMovieScalerKey, "auto"));
+    apply("CFB_AUDIO_RESERVE", settings.Get(kAudioBufferKey, "auto"));
+    if (!settings.GetBool(kMovieTransferKey, true)) apply("CFB_VIDEO_DIRECT", "0");
+    if (!settings.GetBool(kAudioMixKey, true)) apply("CFB_AUDIO_FAST_MIX", "0");
+    if (!settings.GetBool(kIntelPreloadKey, true)) apply("CFB_INTEL_PRELOAD", "0");
+    if (!settings.GetBool(kIntelPresentKey, true)) apply("CFB_INTEL_PRESENT", "0");
+    if (!settings.GetBool(kKeyboardPadKey, true)) apply("CFB_KEYBOARD_PAD", "0");
 }
 
 extern "C" int cfb_render_resolution(const char* settings_file) {

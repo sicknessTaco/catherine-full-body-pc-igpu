@@ -30,6 +30,7 @@
 #include "timing_validation.h"
 #include "render_resolution.h"
 #include "skip_intro.h"
+#include "performance.h"
 #include "exit_game.h"
 #include "native_text_ptbr.h"
 #include "title_menu_ptbr.h"
@@ -1364,6 +1365,7 @@ int main(int argc, char **argv) {
     if (*cfb_instance_label())
         printf("Instance: %s, user folder %s, logs %s\n",cfb_instance_label(),user_dir ? user_dir : "user",
                paths.logs_dir[0] ? paths.logs_dir : "default");
+    cfb_apply_performance_settings(settings_file);
     runtime_pad_set_settings(settings_file);
     runtime_set_language(cfb_text_language(settings_file));
     cfb_ui_text_load_language(settings_file);

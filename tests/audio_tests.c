@@ -50,6 +50,8 @@ static void mixes(void) {
         size_t got=convert_audio(&p,source+1,actual+1);
         CHECK(size==got);
         CHECK(!memcmp(expected+1,actual+1,size));
+        p.reference_mix=1;
+        CHECK(convert_audio(&p,source+1,actual+1)==size && !memcmp(expected+1,actual+1,size));
         // The 16-bit fallback downmix uses the full 7.1 scratch buffer in place.
         CHECK(actual[0]==0x5a && actual[1+p.frames*p.channels*p.sample_bytes]==0x5a);
     }

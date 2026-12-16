@@ -148,4 +148,3 @@ if __name__=="__main__":
             print("failed", error.cmd[0], error.returncode)
     print(f"created {made}, present {existing}, skipped {skipped}, errors {failed}")
     raise SystemExit(int(failed > 0))
-
