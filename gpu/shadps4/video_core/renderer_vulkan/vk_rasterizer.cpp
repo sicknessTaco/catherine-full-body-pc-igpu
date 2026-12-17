@@ -66,6 +66,8 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
     reuse_draw_pipeline = instance.IsIntegrated() && instance.GetDeviceID() == 0x46d1 &&
         instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows &&
         (!rebind || rebind[0] != '1') && (!compatibility || compatibility[0] != '2');
+    const char* full_push = std::getenv("CFB_VK_FULL_PUSH");
+    reuse_draw_push = reuse_draw_pipeline && (!full_push || full_push[0] != '1');
     draw_prep = std::make_unique<DrawPreparation>(pipeline_cache);
     scene_targets = std::make_unique<SceneTargets>(instance, scheduler, runtime, texture_cache);
     if (!EmulatorSettings.IsNullGPU()) {
@@ -1105,10 +1107,33 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     push_data.xoffset *= target_scale[0];
     push_data.yscale *= target_scale[1];
     push_data.yoffset *= target_scale[1];
-    pipeline->BindResources(set_writes, push_data);
+    const vk::Pipeline handle = pipeline->Handle();
+    bool update_constants = true;
+    if (reuse_draw_push) {
+        const bool consecutive = last_draw_pipeline == handle && !scheduler.WillBeginRendering(state);
+        update_constants = draw_push.UpdateConstants(push_data, consecutive);
+        const size_t original = set_writes.size();
+        if (pipeline->UsesPushDescriptors()) {
+            draw_push.Compact(set_writes, consecutive);
+        }
+        static const bool report = std::getenv("CFB_LATENCY_CSV") != nullptr;
+        if (report) {
+            static thread_local u64 calls{}, constants{}, writes{}, avoided{};
+            constants += !update_constants;
+            writes += original;
+            avoided += original - set_writes.size();
+            if ((++calls & 65535) == 0) {
+                std::printf("Draw push: %llu/%llu constants, %llu/%llu descriptors avoided\n",
+                            static_cast<unsigned long long>(constants),
+                            static_cast<unsigned long long>(calls),
+                            static_cast<unsigned long long>(avoided),
+                            static_cast<unsigned long long>(writes));
+            }
+        }
+    }
+    pipeline->BindResources(set_writes, push_data, update_constants);
     UpdateDynamicState(pipeline, is_indexed);
     MarkPass(pipeline, state);
-    const vk::Pipeline handle = pipeline->Handle();
     const bool bind_pipeline = BeginDrawPass(state, handle);
 
     const auto& vs_info = pipeline->GetStage(Shader::SwStage::Vertex);

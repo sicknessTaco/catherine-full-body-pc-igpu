@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "cfb_toggles.h"
+#include <cstdio>
+#include <cstdlib>
 #include <algorithm>
 #include <bit>
 #include <cstdlib>
@@ -27,6 +29,8 @@ namespace {
 constexpr u64 RING_IDLE_FRAMES = 3000;
 constexpr u64 LARGE_IDLE_FRAMES = 3000;
 constexpr u64 PREWARM_BLOCKS = 8;
+constexpr u64 N100_KEEP_BLOCKS = 4;
+constexpr u64 N100_IDLE_FRAMES = 600;
 constexpr u64 LARGE_MIN_GRANULARITY = 64_KB;
 constexpr u64 BLOCK_SIZE = 16_MB;
 
@@ -39,9 +43,15 @@ u64 RoundAllocationSize(u64 size) {
 
 StagingBufferPool::StagingBufferPool(const Instance& instance_, Scheduler& scheduler_)
     : instance{instance_}, scheduler{scheduler_} {
-    keep_blocks = 512_MB / BLOCK_SIZE;
+    const bool shared = instance.IsIntegrated() && instance.GetDeviceID() == 0x46d1 &&
+                        instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows;
+    // On the N100 this pool shares RAM with the game and OS. Touch 32 MiB up
+    // front, grow on demand without a hard cap, retain four blocks per ring.
+    keep_blocks = shared ? N100_KEEP_BLOCKS : 512_MB / BLOCK_SIZE;
+    const u64 prewarm = shared ? 2 : PREWARM_BLOCKS;
     Ring& ring = rings[u32(MemoryType::HostUncached)];
-    for (u64 i = 0; i < PREWARM_BLOCKS; ++i) {
+    ring.blocks.reserve(keep_blocks);
+    for (u64 i = 0; i < prewarm; ++i) {
         auto& block = ring.blocks.emplace_back(Block{
             .buffer = std::make_unique<VideoCore::StreamBuffer>(
                 instance, scheduler, MemoryType::HostUncached, BLOCK_SIZE),
@@ -91,6 +101,11 @@ StagingBufferRef StagingBufferPool::RequestFromRing(Ring& ring, u64 size, u64 al
             .last_used_frame = frame,
         });
         ring.current = ring.blocks.size() - 1;
+        static const bool report = std::getenv("CFB_LATENCY_CSV") != nullptr;
+        if (report) {
+            std::printf("Staging ring %u: %zu blocks of 16 MiB at frame %llu\n", u32(type),
+                        ring.blocks.size(), static_cast<unsigned long long>(frame));
+        }
         best_offset = *best->buffer->Reserve(size, alignment, false);
     }
 
@@ -185,9 +200,11 @@ void StagingBufferPool::TickFrame() {
 
 void StagingBufferPool::TrimRing(Ring& ring) {
     auto& blocks = ring.blocks;
+    if (blocks.size() <= keep_blocks) return;
+    const u64 idle_frames = keep_blocks == N100_KEEP_BLOCKS ? N100_IDLE_FRAMES : RING_IDLE_FRAMES;
     for (size_t i = blocks.size(); i-- > 0;) {
         const Block& block = blocks[i];
-        if (blocks.size() <= keep_blocks || frame - block.last_used_frame < RING_IDLE_FRAMES ||
+        if (blocks.size() <= keep_blocks || frame - block.last_used_frame < idle_frames ||
             !scheduler.IsFree(block.buffer->LastTick())) {
             continue;
         }
@@ -197,6 +214,8 @@ void StagingBufferPool::TrimRing(Ring& ring) {
         } else if (i == ring.current) {
             ring.current = 0;
         }
+        // Spread releases over frames instead of freeing a streaming burst at once.
+        if (keep_blocks == N100_KEEP_BLOCKS) break;
     }
     if (ring.current >= blocks.size()) {
         ring.current = 0;

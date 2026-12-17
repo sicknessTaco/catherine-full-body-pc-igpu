@@ -146,3 +146,8 @@ else()
     find_package(Threads REQUIRED)
     target_link_libraries(cfbgpu PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 endif()
+
+add_executable(cfb-draw-push-tests EXCLUDE_FROM_ALL ../tests/draw_push_tests.cpp)
+target_compile_features(cfb-draw-push-tests PRIVATE cxx_std_23)
+target_include_directories(cfb-draw-push-tests PRIVATE shim shadps4 ../src third_party/half/include)
+target_link_libraries(cfb-draw-push-tests PRIVATE cfbgpu)

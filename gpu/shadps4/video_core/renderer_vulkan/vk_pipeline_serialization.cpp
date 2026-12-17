@@ -1200,6 +1200,82 @@ bool PipelineCache::CheckCacheProfile() {
     return false;
 }
 
+namespace {
+// VK_KHR_pipeline_binary is not exposed by the N100 Windows driver. The Vulkan
+// cache is a separate, disposable accelerator for the existing warm-up keys.
+// Never send the driver data from a different device, driver build or ABI.
+struct WarmCache {
+    static constexpr size_t Trailer = sizeof(u32) + sizeof(u64);
+    std::filesystem::path file;
+    u64 loaded_hash{};
+    vk::PhysicalDeviceProperties props{};
+
+    bool Compatible(std::span<const u8> bytes) const {
+        VkPipelineCacheHeaderVersionOne header{};
+        if (bytes.size() <= sizeof(header)) return false;
+        std::memcpy(&header, bytes.data(), sizeof(header));
+        return header.headerSize == sizeof(header) &&
+               header.headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+               header.vendorID == props.vendorID && header.deviceID == props.deviceID &&
+               !std::memcmp(header.pipelineCacheUUID, props.pipelineCacheUUID.data(), VK_UUID_SIZE);
+    }
+
+    void Load(const Instance& instance, vk::PipelineCache target) {
+        const auto& db = Storage::DataBase::Instance();
+        if (!instance.IsIntegrated() || instance.GetDeviceID() != 0x46d1 ||
+            instance.GetDriverID() != vk::DriverId::eIntelProprietaryWindows ||
+            !db.ConcurrentReads() || db.Folder().empty()) return;
+        props = instance.GetPhysicalDevice().getProperties();
+        file = db.Folder() / "intel-46d1-vk64-v1.cache";
+        std::ifstream input(file, std::ios::binary | std::ios::ate);
+        if (!input) return;
+        const std::streamoff length = input.tellg();
+        if (length <= std::streamoff(Trailer) ||
+            length > std::streamoff(PipelineBinaryCache::MaxFileSize)) return;
+        const size_t size = static_cast<size_t>(length) - Trailer;
+        std::vector<u8> bytes(size);
+        u32 driver{};
+        u64 hash{};
+        input.seekg(0);
+        if (!input.read(reinterpret_cast<char*>(bytes.data()), size) ||
+            !input.read(reinterpret_cast<char*>(&driver), sizeof(driver)) ||
+            !input.read(reinterpret_cast<char*>(&hash), sizeof(hash)) ||
+            driver != props.driverVersion || !Compatible(bytes) ||
+            XXH3_64bits(bytes.data(), size) != hash) return;
+        const auto device = instance.GetDevice();
+        auto [result, cache] = device.createPipelineCacheUnique(
+            {.initialDataSize = size, .pInitialData = bytes.data()});
+        if (result == vk::Result::eSuccess &&
+            device.mergePipelineCaches(target, *cache) == vk::Result::eSuccess) {
+            loaded_hash = hash;
+            std::printf("Intel Vulkan cache: restored %zu bytes\n", size);
+        }
+    }
+
+    void Save(vk::Device device, vk::PipelineCache cache) const {
+        if (file.empty()) return;
+        size_t size{};
+        if (device.getPipelineCacheData(cache, &size, nullptr) != vk::Result::eSuccess ||
+            size > PipelineBinaryCache::MaxFileSize - Trailer) return;
+        if (size <= sizeof(VkPipelineCacheHeaderVersionOne)) {
+            std::printf("Intel Vulkan cache: driver returned no reusable payload (%zu bytes)\n", size);
+            return;
+        }
+        std::vector<u8> bytes(size + Trailer);
+        if (device.getPipelineCacheData(cache, &size, bytes.data()) != vk::Result::eSuccess ||
+            !Compatible(std::span<const u8>{bytes.data(), size})) return;
+        const u64 hash = XXH3_64bits(bytes.data(), size);
+        if (hash == loaded_hash) return;
+        bytes.resize(size + Trailer);
+        std::memcpy(bytes.data() + size, &props.driverVersion, sizeof(u32));
+        std::memcpy(bytes.data() + size + sizeof(u32), &hash, sizeof(hash));
+        if (PipelineBinaryCache::Save(file, bytes)) {
+            std::printf("Intel Vulkan cache: saved %zu bytes\n", size);
+        }
+    }
+};
+} // namespace
+
 void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
     if (!CheckCacheProfile() || DropCrashedCache()) {
         return;
@@ -1215,6 +1291,8 @@ void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
     const u32 expected =
         u32(Storage::DataBase::Instance().CountBlobs(Storage::BlobType::PipelineKey));
     const auto started = std::chrono::steady_clock::now();
+    WarmCache warm_cache;
+    warm_cache.Load(instance, *pipeline_cache);
     const auto report = [&] {
         if (progress) {
             progress(num_total_pipelines, std::max(expected, num_total_pipelines));
@@ -1243,6 +1321,7 @@ void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(),
                 g_stale_entries.load());
     LOG_INFO(Render, "Preloaded {} pipelines", num_pipelines);
+    if (num_pipelines) warm_cache.Save(instance.GetDevice(), *pipeline_cache);
     ReportPipelineBinaryCache();
     if (num_total_pipelines > num_pipelines) {
         LOG_WARNING(Render, "{} stale pipelines were found. Consider re-generating the cache",

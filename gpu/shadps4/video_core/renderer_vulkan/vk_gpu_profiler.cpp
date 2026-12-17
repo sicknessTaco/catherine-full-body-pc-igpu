@@ -14,7 +14,14 @@ void GpuProfiler::Init(const Instance& instance, Scheduler& scheduler) {
     if (!env || env[0] != '1' || instance_ptr) {
         return;
     }
+    const auto families = instance.GetPhysicalDevice().getQueueFamilyProperties();
+    const u32 bits = families[instance.GetGraphicsQueueFamilyIndex()].timestampValidBits;
+    if (bits == 0 || bits > 64) {
+        std::printf("GPU profile: graphics queue has no usable timestamp counter\n");
+        return;
+    }
     instance_ptr = new GpuProfiler(instance, scheduler);
+    instance_ptr->timestamp_mask = ~u64{0} >> (64 - bits);
 }
 
 GpuProfiler::GpuProfiler(const Instance& instance, Scheduler& scheduler_)
@@ -74,7 +81,7 @@ void GpuProfiler::BeginFrame() {
 
 void GpuProfiler::Collect(u32 which) {
     const u32 count = used[which];
-    std::vector<u64> stamps(count);
+    stamps.resize(count);
     // Several frames can share one submission (loading screens): the slice's queries may not be
     // submitted yet and a query wait would never return. Waiting for the tick submits them.
     scheduler.Wait(ticks[which]);
@@ -84,8 +91,19 @@ void GpuProfiler::Collect(u32 which) {
     if (result != vk::Result::eSuccess) {
         return;
     }
+    // Account for wrap on narrower hardware counters. A small regression between
+    // consecutive queries would otherwise be reported as trillions of ms. Reject
+    // the whole frame before adding any of its segments to the window.
     for (u32 i = 0; i + 1 < count; ++i) {
-        const double ms = double(stamps[i + 1] - stamps[i]) * period_ns / 1e6;
+        const u64 delta = (stamps[i + 1] - stamps[i]) & timestamp_mask;
+        if (delta > (timestamp_mask >> 1)) {
+            ++discarded;
+            return;
+        }
+        stamps[i] = delta;
+    }
+    for (u32 i = 0; i + 1 < count; ++i) {
+        const double ms = double(stamps[i]) * period_ns / 1e6;
         auto& total = totals[keys[which][i]];
         total.ms += ms;
         ++total.segments;
@@ -95,10 +113,18 @@ void GpuProfiler::Collect(u32 which) {
 
 void GpuProfiler::Print() {
     const auto now = std::chrono::steady_clock::now();
-    if (now - window < std::chrono::seconds(5) || frames == 0) {
+    if (now - window < std::chrono::seconds(5)) {
         return;
     }
     window = now;
+    if (discarded) {
+        std::printf("GPU profile: discarded %llu frames with inconsistent timestamps\n",
+                    static_cast<unsigned long long>(discarded));
+        discarded = 0;
+    }
+    if (!frames) {
+        return;
+    }
     std::vector<std::pair<u64, Total>> sorted(totals.begin(), totals.end());
     std::ranges::sort(sorted, [](const auto& a, const auto& b) { return a.second.ms > b.second.ms; });
     double sum = 0;

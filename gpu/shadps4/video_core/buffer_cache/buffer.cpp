@@ -205,15 +205,15 @@ bool StreamBuffer::PrepareMap(u64 size, u64 alignment, bool allow_wait) {
         return false;
     }
 
-    if (alignment > 0) {
-        offset = Common::AlignUp(offset, alignment);
-    }
-
-    if (offset + size > this->size_bytes) {
+    // A nonblocking failed reservation must not consume alignment padding.
+    // Another, less aligned upload can still fit at the original position.
+    u64 start = alignment > 0 ? Common::AlignUp(offset, alignment) : offset;
+    if (start + size > this->size_bytes) {
         // The buffer would overflow, save the amount of used watches and reset the state.
         invalidation_mark = current_watch_cursor;
         current_watch_cursor = 0;
         offset = 0;
+        start = 0;
 
         // Swap watches and reset waiting cursors.
         std::swap(previous_watches, current_watches);
@@ -221,10 +221,11 @@ bool StreamBuffer::PrepareMap(u64 size, u64 alignment, bool allow_wait) {
         wait_bound = 0;
     }
 
-    if (!WaitPendingOperations(offset + size, allow_wait)) {
+    if (!WaitPendingOperations(start + size, allow_wait)) {
         return false;
     }
 
+    offset = start;
     mapped_size = size;
     return true;
 }
@@ -286,10 +287,10 @@ bool StreamBuffer::WaitPendingOperations(u64 requested_upper_bound, bool allow_w
     }
     while (requested_upper_bound > wait_bound && wait_cursor < *invalidation_mark) {
         auto& watch = previous_watches[wait_cursor];
-        if (!scheduler.IsFree(watch.tick) && !allow_wait) {
-            return false;
+        if (!scheduler.IsFree(watch.tick)) {
+            if (!allow_wait) return false;
+            scheduler.Wait(watch.tick);
         }
-        scheduler.Wait(watch.tick);
         wait_bound = watch.upper_bound;
         ++wait_cursor;
     }

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <array>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -130,6 +131,54 @@ void EmitInst(EmitContext& ctx, IR::Inst* inst) {
     UNREACHABLE_MSG("Invalid opcode {}", inst->GetOpcode());
 }
 
+// Reuse only pure results in the very same emitted block. A short window
+// bounds lookup work and avoids keeping values live across a long shader.
+static void EmitBlock(EmitContext& ctx, IR::Block& block) {
+    using Op = IR::Opcode;
+    struct Entry {
+        IR::Inst* inst{};
+        size_t position{};
+        Id label{};
+    };
+    std::array<Entry, 32> recent{};
+    size_t position = 0;
+    for (IR::Inst& inst : block.Instructions()) {
+        ++position;
+        const auto op = inst.GetOpcode();
+        switch (op) {
+        case Op::BitCastU32F32:
+        case Op::BitCastF32U32:
+        case Op::CompositeConstructF32x2:
+        case Op::CompositeConstructF32x3:
+        case Op::CompositeConstructF32x4:
+        case Op::CompositeExtractF32x2:
+        case Op::CompositeExtractF32x3:
+        case Op::CompositeExtractF32x4:
+        case Op::ShiftRightLogical32:
+        case Op::ShiftLeftLogical32:
+        case Op::FPAdd32:
+        case Op::FPMul32:
+            break;
+        default:
+            EmitInst(ctx, &inst);
+            continue;
+        }
+        auto& entry = recent[static_cast<size_t>(op) % recent.size()];
+        auto* prev = entry.inst;
+        if (prev && position - entry.position <= 16 && entry.label.value == ctx.last_label.value &&
+            prev->GetOpcode() == op && prev->Flags<u64>() == inst.Flags<u64>()) {
+            size_t i = 0;
+            while (i < inst.NumArgs() && prev->Arg(i) == inst.Arg(i)) ++i;
+            if (i == inst.NumArgs()) {
+                inst.SetDefinition<Id>(prev->Definition<Id>());
+                continue;
+            }
+        }
+        EmitInst(ctx, &inst);
+        entry = {&inst, position, ctx.last_label};
+    }
+}
+
 Id TypeId(const EmitContext& ctx, IR::Type type) {
     switch (type) {
     case IR::Type::U1:
@@ -162,9 +211,7 @@ void Traverse(EmitContext& ctx, const IR::Program& program) {
             }
             current_block = node.data.block;
             ctx.AddLabel(label);
-            for (IR::Inst& inst : node.data.block->Instructions()) {
-                EmitInst(ctx, &inst);
-            }
+            EmitBlock(ctx, *node.data.block);
             ctx.first_to_last_label_map[label.value] = ctx.last_label;
             break;
         }

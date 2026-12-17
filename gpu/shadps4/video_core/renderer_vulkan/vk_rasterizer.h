@@ -14,6 +14,7 @@
 #include "video_core/renderer_vulkan/vk_scene_resolution.h"
 #include "video_core/renderer_vulkan/vk_draw_pipe.h"
 #include "video_core/renderer_vulkan/vk_draw_prep.h"
+#include "video_core/renderer_vulkan/vk_draw_push.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/texture_cache/texture_cache.h"
@@ -474,6 +475,8 @@ private:
     CfbSkinning::MixedBatches skinning_batches;
     vk::Pipeline last_draw_pipeline{};
     bool reuse_draw_pipeline{};
+    bool reuse_draw_push{};
+    DrawPushCache draw_push;
     // cfb: two-stage draw pipeline (stage B state; the thread is the last member so it
     // stops first).
     static inline thread_local const AmdGpu::Regs* stage_regs = nullptr;

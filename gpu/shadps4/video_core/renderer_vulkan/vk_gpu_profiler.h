@@ -69,6 +69,9 @@ private:
     Scheduler& scheduler;
     vk::UniqueQueryPool pool;
     double period_ns = 1.0;
+    u64 timestamp_mask = 0;
+    u64 discarded = 0;
+    std::vector<u64> stamps;
     u32 slice = 0;
     std::array<std::vector<u64>, NumSlices> keys; ///< label of each timestamp but the last
     std::array<u32, NumSlices> used{};

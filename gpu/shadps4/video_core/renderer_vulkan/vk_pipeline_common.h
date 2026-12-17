@@ -72,7 +72,9 @@ public:
     }
 
     using DescriptorWrites = std::vector<vk::WriteDescriptorSet>;
-    void BindResources(DescriptorWrites& set_writes, const Shader::PushData& push_data) const;
+    bool UsesPushDescriptors() const noexcept { return uses_push_descriptors; }
+    void BindResources(DescriptorWrites& set_writes, const Shader::PushData& push_data,
+                       bool update_constants = true) const;
 
 protected:
     [[nodiscard]] std::string GetDebugString() const;
